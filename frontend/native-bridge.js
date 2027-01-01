@@ -1,10 +1,12 @@
 (function (root) {
     "use strict";
 
-    // Maximum unsigned 64-bit integer
+    // ========================================================
+    // BYTE ACCOUNTING
+    // ========================================================
+
     const U64_MAX = (1n << 64n) - 1n;
 
-    // Convert byte strings into precise BigInt values
     function parseBytes(value) {
         if (
             typeof value !== "string" ||
@@ -22,7 +24,10 @@
         return bytes;
     }
 
-    // Process metadata received from Rust
+    // ========================================================
+    // FILE SELECTION METADATA
+    // ========================================================
+
     function summarizeSelection(selection) {
         if (
             !selection ||
@@ -35,15 +40,15 @@
         let sum = 0n;
 
         for (const file of selection.files) {
-            // Validate file metadata
             if (
                 typeof file.name !== "string" ||
                 typeof file.displayPath !== "string"
             ) {
-                throw new Error("Invalid native file metadata");
+                throw new Error(
+                    "Invalid native file metadata"
+                );
             }
 
-            // Calculate total size accurately
             sum += parseBytes(file.sizeBytes);
 
             if (sum > U64_MAX) {
@@ -53,21 +58,21 @@
             }
         }
 
-        // Verify Rust and JavaScript byte counts match
         if (sum !== parseBytes(selection.totalBytes)) {
-            throw new Error("Native metadata total mismatch");
+            throw new Error(
+                "Native metadata total mismatch"
+            );
         }
 
         return {
             name:
                 selection.files.length === 1
                     ? selection.files[0].name
-                    : selection.files.length + " selected files",
+                    : selection.files.length +
+                      " selected files",
 
-            // Approximate GB value for UI calculations
             gb: Number(sum) / 1e9,
 
-            // Preserve exact bytes
             totalBytes: sum.toString(),
 
             count: selection.files.length,
@@ -76,48 +81,138 @@
         };
     }
 
-    // Create the JavaScript-to-Rust bridge
+    // ========================================================
+    // CREATE JAVASCRIPT-TO-RUST BRIDGE
+    // ========================================================
+
     function createBridge(tauri) {
+
         // Browser preview fallback
-        if (typeof tauri?.core?.invoke !== "function") {
+        if (
+            typeof tauri?.core?.invoke !== "function"
+        ) {
             return null;
         }
 
         // Execute a registered Rust command
-        const invoke = (command) => {
-            return tauri.core.invoke(command);
+        const invoke = (command, args) => {
+            if (args === undefined) {
+                return tauri.core.invoke(command);
+            }
+
+            return tauri.core.invoke(command, args);
         };
 
         return {
-            // Retrieve application information
-            appInfo: () => invoke("app_info"),
 
-            // Open the native file picker
-            pick: () => invoke("pick_native_files"),
+            // ================================================
+            // APPLICATION INFORMATION
+            // ================================================
 
-            // Retrieve selected file metadata
+            appInfo: () =>
+                invoke("app_info"),
+
+            // ================================================
+            // NATIVE FILE SELECTION
+            // ================================================
+
+            pick: () =>
+                invoke("pick_native_files"),
+
             getSelection: () =>
                 invoke("get_native_selection"),
 
-            // Clear selected files
             clear: () =>
                 invoke("clear_native_selection"),
 
-            // Listen for native drag-and-drop events
+            // ================================================
+            // NATIVE DRAG-AND-DROP EVENTS
+            // ================================================
+
             listen: (handler) =>
                 tauri.event.listen(
                     "native-file-selection",
                     (event) => handler(event.payload)
-                )
+                ),
+
+            // ================================================
+            // LOCAL DEVICE IDENTITY
+            // ================================================
+
+            getLocalDevice: () =>
+                invoke("get_local_device"),
+
+            // ================================================
+            // LOCAL NETWORK INTERFACES
+            // ================================================
+
+            getLocalInterfaces: () =>
+                invoke("get_local_interfaces"),
+
+            // ================================================
+            // NEARBY DEVICE DISCOVERY
+            // ================================================
+
+            scanNearbyDevices: () =>
+                invoke("scan_nearby_devices"),
+
+            // ================================================
+            // START OFFLINE RECEIVER
+            // ================================================
+
+            startOfflineReceiver: (
+                bindAddress,
+                expectedPeerFingerprint
+            ) =>
+                invoke("start_offline_receiver", {
+                    bindAddress,
+                    expectedPeerFingerprint
+                }),
+
+            // ================================================
+            // RECEIVER STATUS
+            // ================================================
+
+            getOfflineReceiverStatus: () =>
+                invoke(
+                    "get_offline_receiver_status"
+                ),
+
+            // ================================================
+            // CANCEL OFFLINE RECEIVER
+            // ================================================
+
+            cancelOfflineReceiver: () =>
+                invoke("cancel_offline_receiver"),
+
+            // ================================================
+            // SECURE OUTBOUND PAIRING
+            // ================================================
+
+            pairOfflineDevice: (
+                endpoint,
+                expectedPeerFingerprint
+            ) =>
+                invoke("pair_offline_device", {
+                    endpoint,
+                    expectedPeerFingerprint
+                })
         };
     }
+
+    // ========================================================
+    // PUBLIC BRIDGE API
+    // ========================================================
 
     const api = {
         createBridge,
         summarizeSelection
     };
 
-    // Support both Node.js testing and desktop execution
+    // ========================================================
+    // NODE.JS AND DESKTOP COMPATIBILITY
+    // ========================================================
+
     if (
         typeof module === "object" &&
         module.exports

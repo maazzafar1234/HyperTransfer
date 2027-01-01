@@ -35,21 +35,26 @@ tauri-plugin-dialog = "2"
 # MODULE 03: TRANSFER PROTOCOL
 # ==========================================
 
-# Serialize transfer manifests
 serde_json = "1"
 
-# Generate unique file and transfer identifiers
 uuid = { version = "1", features = ["v4", "serde"] }
 
 # ==========================================
 # MODULE 03: SECURITY
 # ==========================================
 
-# Cryptographic file integrity verification
 blake3 = "1"
 
-# Noise protocol implementation
 snow = "0.10"
 
-# Clear sensitive key material from owned buffers
 zeroize = "1"
+
+# ==========================================
+# MODULE 04: OFFLINE DEVICE DISCOVERY
+# ==========================================
+
+# Multicast DNS service discovery
+mdns-sd = "0.21.6"
+
+# Local network interface enumeration
+if-addrs = { version = "0.15", features = ["link-local"] }

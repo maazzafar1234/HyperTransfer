@@ -3,67 +3,182 @@
 
 <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+
+    <meta name="viewport"
+          content="width=device-width, initial-scale=1">
 
     <title>HyperTransfer — Transfer workspace</title>
 
     <meta name="description"
-          content="Interactive HyperTransfer file transfer interface prototype.">
+          content="HyperTransfer desktop file transfer workspace">
 
     <link rel="stylesheet" href="style.css">
+
+    <!-- OFFLINE DISCOVERY CONTROLS -->
+
+    <style>
+        .offline-fields {
+            display: grid;
+            gap: 14px;
+            margin-top: 16px;
+            min-width: 0;
+        }
+
+        .offline-field {
+            min-width: 0;
+        }
+
+        .offline-field input,
+        .offline-field select {
+            width: 100%;
+            min-width: 0;
+            padding: 10px 12px;
+            border: 1px solid #324560;
+            border-radius: 7px;
+            background: #0c1626;
+            color: #e5edff;
+            font: inherit;
+            font-size: 12px;
+        }
+
+        .offline-field input {
+            text-transform: none;
+        }
+
+        .offline-field select option {
+            background: #0c1626;
+            color: #e5edff;
+        }
+
+        .offline-field input:focus,
+        .offline-field select:focus {
+            outline: 2px solid #91afff;
+            outline-offset: 2px;
+        }
+
+        .offline-field input:disabled,
+        .offline-field select:disabled {
+            opacity: .55;
+        }
+
+        .fingerprint-value {
+            display: block;
+            min-width: 0;
+            padding: 11px;
+            background: #0c1626;
+            color: #adc7ff;
+            border: 1px solid #324560;
+            border-radius: 7px;
+            font-family: monospace;
+            font-size: 12px;
+            line-height: 1.7;
+            word-break: break-all;
+            user-select: text;
+        }
+
+        .offline-actions {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 9px;
+        }
+
+        .offline-status {
+            padding: 11px;
+            background: #14223a;
+            color: #a8b9d5;
+            border: 1px solid #2b4267;
+            border-radius: 7px;
+            font-size: 12px;
+            line-height: 1.6;
+            overflow-wrap: anywhere;
+        }
+
+        .offline-fields .primary {
+            width: 100%;
+        }
+
+        .offline-fields .offline-actions .primary {
+            width: auto;
+        }
+
+        .endpoint-value {
+            display: block;
+            padding: 11px;
+            border: 1px solid #324560;
+            border-radius: 7px;
+            background: #0c1626;
+            color: #adc7ff;
+            font-family: monospace;
+            font-size: 14px;
+            overflow-wrap: anywhere;
+            user-select: text;
+        }
+    </style>
+
 </head>
 
 <body>
 
 <div class="app">
 
-    <!-- ==============================
+    <!-- =====================================================
          SIDEBAR
-    =============================== -->
+    ====================================================== -->
 
     <aside class="sidebar">
 
         <div class="brand">
+
             <div class="logo" aria-hidden="true">
                 <svg viewBox="0 0 42 42">
+
                     <path d="M8 11h13l-8 10 8 10H8L0 21Z"
                           fill="white"/>
+
                     <path d="M23 11h11l8 10-8 10H23l8-10Z"
                           fill="#a9c3ff"/>
+
                 </svg>
             </div>
 
             <div>
                 <strong>Hyper<span>Transfer</span></strong>
+
                 <small>DESKTOP PROTOTYPE</small>
             </div>
+
         </div>
 
         <nav aria-label="Main navigation">
 
             <div class="nav-caption">WORKSPACE</div>
 
-            <button class="nav active" data-page="overview">
+            <button class="nav active"
+                    data-page="overview">
                 <i data-icon="dashboard"></i>
                 Overview
             </button>
 
-            <button class="nav" data-page="send">
+            <button class="nav"
+                    data-page="send">
                 <i data-icon="send"></i>
                 Send files
             </button>
 
-            <button class="nav" data-page="receive">
+            <button class="nav"
+                    data-page="receive">
                 <i data-icon="download"></i>
                 Receive files
             </button>
 
-            <button class="nav" data-page="devices">
+            <button class="nav"
+                    data-page="devices">
                 <i data-icon="devices"></i>
                 Devices
             </button>
 
-            <button class="nav" data-page="history">
+            <button class="nav"
+                    data-page="history">
                 <i data-icon="history"></i>
                 Transfer history
             </button>
@@ -72,7 +187,8 @@
                 PREFERENCES
             </div>
 
-            <button class="nav" data-page="settings">
+            <button class="nav"
+                    data-page="settings">
                 <i data-icon="settings"></i>
                 Settings
             </button>
@@ -82,17 +198,24 @@
         <div class="sidebar-bottom">
 
             <div class="device-status">
+
                 <div class="device-icon">
                     <i data-icon="laptop"></i>
                 </div>
 
                 <div>
-                    <strong>Maaz's PC</strong>
+
+                    <strong id="localDeviceName">
+                        This device
+                    </strong>
+
                     <small>
                         <span class="status-dot"></span>
-                        Local device · Demo
+                        Local device
                     </small>
+
                 </div>
+
             </div>
 
             <div class="side-footer">
@@ -103,34 +226,42 @@
 
     </aside>
 
-    <!-- ==============================
+    <!-- =====================================================
          MAIN WORKSPACE
-    =============================== -->
+    ====================================================== -->
 
     <main>
 
         <header class="topbar">
 
             <div class="breadcrumb">
+
                 <span>Workspace</span>
+
                 <span class="slash">/</span>
+
                 <strong id="crumb">Overview</strong>
+
             </div>
 
             <div class="right-top">
 
                 <span class="demo-label">
                     <span class="status-dot"></span>
-                    Interactive demo
+                    Development preview
                 </span>
 
                 <button class="icon-button"
                         id="help"
-                        aria-label="About this prototype">
+                        aria-label="About HyperTransfer">
+
                     <i data-icon="info"></i>
+
                 </button>
 
-                <div class="avatar" title="Maaz Zafar">M</div>
+                <div class="avatar" title="Maaz Zafar">
+                    M
+                </div>
 
             </div>
 
@@ -145,8 +276,11 @@
                 <div>
 
                     <div class="eyebrow">
+
                         <span class="blue-dot"></span>
+
                         TRANSFER WORKSPACE
+
                     </div>
 
                     <h1>
@@ -154,21 +288,26 @@
                     </h1>
 
                     <p>
-                        Move your files, find your devices, and keep track of every transfer.
+                        Move your files, find your devices,
+                        and keep track of every transfer.
                     </p>
 
                 </div>
 
-                <button class="secondary" id="receiveShortcut">
+                <button class="secondary"
+                        id="receiveShortcut">
+
                     <i data-icon="download"></i>
+
                     Receive files
+
                 </button>
 
             </div>
 
-            <!-- ==============================
+            <!-- =============================================
                  OVERVIEW METRICS
-            =============================== -->
+            ============================================== -->
 
             <div id="overviewArea">
 
@@ -177,18 +316,25 @@
                     <div class="metric">
 
                         <div class="metric-top">
+
                             <span>Connection mode</span>
 
                             <div class="metric-icon">
                                 <i data-icon="globe"></i>
                             </div>
+
                         </div>
 
-                        <strong id="metricMode">Online</strong>
+                        <strong id="metricMode">
+                            Online
+                        </strong>
 
                         <small id="metricModeSub">
+
                             <span class="status-dot"></span>
+
                             Internet · Direct P2P concept
+
                         </small>
 
                     </div>
@@ -196,34 +342,44 @@
                     <div class="metric">
 
                         <div class="metric-top">
+
                             <span>Available bandwidth</span>
 
                             <div class="metric-icon">
                                 <i data-icon="activity"></i>
                             </div>
+
                         </div>
 
                         <strong id="metricBandwidth">
                             125 <em>Mbps</em>
                         </strong>
 
-                        <small>Illustrative connection speed</small>
+                        <small>
+                            Illustrative connection speed
+                        </small>
 
                     </div>
 
                     <div class="metric">
 
                         <div class="metric-top">
+
                             <span>Transfer target</span>
 
                             <div class="metric-icon target">
                                 <i data-icon="clock"></i>
                             </div>
+
                         </div>
 
-                        <strong>15 <em>min</em></strong>
+                        <strong>
+                            15 <em>min</em>
+                        </strong>
 
-                        <small>Performance target, not a guarantee</small>
+                        <small>
+                            Performance target, not a guarantee
+                        </small>
 
                     </div>
 
@@ -231,9 +387,9 @@
 
             </div>
 
-            <!-- ==============================
+            <!-- =============================================
                  SEND FILES
-            =============================== -->
+            ============================================== -->
 
             <div id="sendArea" class="work-grid">
 
@@ -242,8 +398,13 @@
                     <div class="panel-heading">
 
                         <div>
+
                             <h2>Send files</h2>
-                            <p>Choose files and where to send them.</p>
+
+                            <p>
+                                Choose files and where to send them.
+                            </p>
+
                         </div>
 
                         <div class="panel-icon">
@@ -258,21 +419,33 @@
                          role="group"
                          aria-label="Transfer mode">
 
-                        <button id="onlineBtn" class="mode selected">
+                        <button id="onlineBtn"
+                                class="mode selected"
+                                aria-pressed="true">
+
                             <i data-icon="globe"></i>
+
                             <span>Online</span>
+
                             <small>Internet</small>
+
                         </button>
 
-                        <button id="offlineBtn" class="mode">
+                        <button id="offlineBtn"
+                                class="mode"
+                                aria-pressed="false">
+
                             <i data-icon="wifi"></i>
+
                             <span>Offline</span>
+
                             <small>Local network</small>
+
                         </button>
 
                     </div>
 
-                    <!-- NATIVE FILE SELECTION -->
+                    <!-- FILE SELECTION -->
 
                     <div class="dropzone"
                          id="dropzone"
@@ -284,12 +457,19 @@
                             <i data-icon="upload"></i>
                         </div>
 
-                        <strong>Drag &amp; drop your files here</strong>
+                        <strong>
+                            Drag &amp; drop your files here
+                        </strong>
 
-                        <p>Any file type. No designed size limit.</p>
+                        <p>
+                            Any file type. No designed size limit.
+                        </p>
 
-                        <button class="secondary small" id="chooseFiles">
+                        <button class="secondary small"
+                                id="chooseFiles">
+
                             Browse files
+
                         </button>
 
                         <input id="fileInput"
@@ -299,7 +479,7 @@
 
                     </div>
 
-                    <!-- SAMPLE FILE SIZES -->
+                    <!-- SAMPLE FILES -->
 
                     <div class="demo-files">
 
@@ -325,32 +505,41 @@
 
                     <!-- SELECTED FILE INFORMATION -->
 
-                    <div class="file-row" id="fileRow" hidden>
+                    <div class="file-row"
+                         id="fileRow"
+                         hidden>
 
                         <div class="file-icon">
                             <i data-icon="file"></i>
                         </div>
 
                         <div class="file-text">
+
                             <strong id="fileName"></strong>
+
                             <small id="fileSize"></small>
+
                         </div>
 
                         <button class="icon-button"
                                 id="clearFile"
                                 aria-label="Remove selected files">
+
                             <i data-icon="x"></i>
+
                         </button>
 
                     </div>
 
-                    <!-- ESTIMATED TRANSFER TIME -->
+                    <!-- TRANSFER TIME ESTIMATE -->
 
                     <div class="send-bottom">
 
                         <div class="send-total">
 
-                            <small>Estimated transfer time</small>
+                            <small>
+                                Estimated transfer time
+                            </small>
 
                             <strong id="estimateTime">
                                 Select a file
@@ -362,29 +551,36 @@
 
                         </div>
 
-                        <button class="primary" id="startBtn">
+                        <button class="primary"
+                                id="startBtn"
+                                disabled>
+
                             <i data-icon="send"></i>
+
                             Start demo transfer
+
                         </button>
 
                     </div>
 
                 </section>
 
-                <!-- ==============================
+                <!-- =========================================
                      RECIPIENT SELECTION
-                =============================== -->
+                ========================================== -->
 
                 <section class="panel receiver-panel">
 
                     <div class="panel-heading">
 
                         <div>
+
                             <h2>Recipient</h2>
 
                             <p id="recipientSub">
-                                Connect to a remote device.
+                                Connect to a remote demo device.
                             </p>
+
                         </div>
 
                         <div class="panel-icon">
@@ -393,10 +589,15 @@
 
                     </div>
 
+                    <!-- ONLINE DEMO RECIPIENT -->
+
                     <div id="onlineRecipients">
 
-                        <label class="field-label" for="pairCode">
+                        <label class="field-label"
+                               for="pairCode">
+
                             Receiver pairing code
+
                         </label>
 
                         <div class="pair-field">
@@ -407,8 +608,11 @@
                                    autocomplete="off"
                                    value="HT-4821">
 
-                            <button id="pairBtn" class="secondary">
+                            <button id="pairBtn"
+                                    class="secondary">
+
                                 Pair
+
                             </button>
 
                         </div>
@@ -419,52 +623,179 @@
 
                     </div>
 
+                    <!-- DEVICE DISCOVERY -->
+
                     <div class="devices-label">
 
                         <span id="devicesTitle">
                             Available peers
                         </span>
 
-                        <button class="text-button" id="refreshDevices">
+                        <button class="text-button"
+                                id="refreshDevices">
+
                             <i data-icon="refresh"></i>
+
                             Refresh
+
                         </button>
 
                     </div>
 
-                    <div class="device-list" id="deviceList"></div>
+                    <div class="device-list"
+                         id="deviceList">
+                    </div>
+
+                    <!-- =====================================
+                         REAL OFFLINE DEVICE PAIRING
+                    ====================================== -->
+
+                    <div id="offlineRecipients"
+                         class="offline-fields"
+                         hidden>
+
+                        <div class="offline-field">
+
+                            <span class="field-label"
+                                  id="senderFingerprintLabel">
+
+                                Your device fingerprint
+
+                            </span>
+
+                            <code id="senderFingerprint"
+                                  class="fingerprint-value"
+                                  aria-labelledby="senderFingerprintLabel">
+
+                                Not available
+
+                            </code>
+
+                            <button id="copySenderFingerprint"
+                                    class="text-button"
+                                    disabled>
+
+                                <i data-icon="copy"></i>
+
+                                Copy fingerprint
+
+                            </button>
+
+                        </div>
+
+                        <div class="offline-field">
+
+                            <label class="field-label"
+                                   for="peerEndpoint">
+
+                                Receiver IP address and port
+
+                            </label>
+
+                            <input id="peerEndpoint"
+                                   type="text"
+                                   placeholder="192.168.1.10:50000"
+                                   maxlength="32"
+                                   autocomplete="off"
+                                   autocapitalize="off"
+                                   spellcheck="false">
+
+                        </div>
+
+                        <div class="offline-field">
+
+                            <label class="field-label"
+                                   for="peerFingerprint">
+
+                                Receiver fingerprint
+
+                            </label>
+
+                            <input id="peerFingerprint"
+                                   type="text"
+                                   placeholder="Enter 64-character fingerprint"
+                                   maxlength="64"
+                                   autocomplete="off"
+                                   autocapitalize="off"
+                                   spellcheck="false">
+
+                            <div class="tiny-note">
+                                Verify the fingerprint directly with
+                                the receiver before pairing.
+                            </div>
+
+                        </div>
+
+                        <button id="offlinePairBtn"
+                                class="primary"
+                                disabled>
+
+                            Pair securely
+
+                        </button>
+
+                        <div id="offlinePairStatus"
+                             class="offline-status"
+                             role="status"
+                             aria-live="polite">
+
+                            Discover a receiver or enter its local
+                            IP address and port manually.
+
+                        </div>
+
+                    </div>
 
                     <!-- CONNECTION DETAILS -->
 
                     <div class="connection-card">
 
                         <div class="connection-top">
+
                             <i data-icon="shield"></i>
+
                             <strong>Connection details</strong>
+
                         </div>
 
                         <div class="connection-detail">
+
                             <span>Transport</span>
+
                             <strong id="transportLabel">
-                                Direct peer-to-peer
+                                Direct P2P concept
                             </strong>
+
                         </div>
 
                         <div class="connection-detail">
-                            <span>Encryption</span>
-                            <strong>Planned · E2E</strong>
+
+                            <span>Offline pairing</span>
+
+                            <strong>
+                                Authenticated · Noise
+                            </strong>
+
                         </div>
 
                         <div class="connection-detail">
+
                             <span>Effective speed</span>
+
                             <strong id="effectiveLabel">
                                 14.06 MB/s
                             </strong>
+
                         </div>
 
                         <div class="connection-detail">
-                            <span>Data integrity</span>
-                            <strong>Planned · Verified</strong>
+
+                            <span>File transmission</span>
+
+                            <strong>
+                                Engine pending
+                            </strong>
+
                         </div>
 
                     </div>
@@ -473,42 +804,54 @@
 
             </div>
 
-            <!-- ==============================
+            <!-- =============================================
                  ACTIVE TRANSFER
-            =============================== -->
+            ============================================== -->
 
-            <div id="activityArea" class="activity-grid">
+            <div id="activityArea"
+                 class="activity-grid">
 
                 <section class="panel active-panel">
 
                     <div class="panel-heading">
 
                         <div>
+
                             <h2>Active transfer</h2>
 
                             <p id="activeSubtitle">
                                 Your transfer will appear here.
                             </p>
+
                         </div>
 
-                        <span class="status-tag" id="transferStatus">
+                        <span class="status-tag"
+                              id="transferStatus">
+
                             Ready
+
                         </span>
 
                     </div>
 
-                    <div id="emptyTransfer" class="empty-transfer">
+                    <div id="emptyTransfer"
+                         class="empty-transfer">
 
                         <div class="flow-icon">
                             <i data-icon="activity"></i>
                         </div>
 
                         <div>
-                            <strong>Ready to move files</strong>
+
+                            <strong>
+                                Ready to move files
+                            </strong>
+
                             <p>
-                                Select a sample or file, choose a recipient,
-                                and start the demo.
+                                Select a file and recipient to
+                                explore the transfer demo.
                             </p>
+
                         </div>
 
                     </div>
@@ -522,13 +865,18 @@
                             </div>
 
                             <div class="file-text">
+
                                 <strong id="activeName">
                                     Project archive.zip
                                 </strong>
+
                                 <small id="activeMeta"></small>
+
                             </div>
 
-                            <strong id="progressText">0%</strong>
+                            <strong id="progressText">
+                                0%
+                            </strong>
 
                         </div>
 
@@ -539,47 +887,70 @@
                         </div>
 
                         <div class="progress-label">
+
                             <span id="progressBytes">
-                                0 GB transferred
+                                0 GB simulated
                             </span>
+
                             <span id="elapsedLabel">
                                 Demo time: 0s
                             </span>
+
                         </div>
 
                         <div class="transfer-stats">
 
                             <div>
+
                                 <span>Effective speed</span>
-                                <strong id="transferSpeed">–</strong>
+
+                                <strong id="transferSpeed">
+                                    –
+                                </strong>
+
                             </div>
 
                             <div>
+
                                 <span>Estimated remaining</span>
+
                                 <strong id="eta">–</strong>
+
                             </div>
 
                             <div>
+
                                 <span>15-minute target</span>
+
                                 <strong id="deadline">–</strong>
+
                             </div>
 
                         </div>
 
                         <div class="transfer-actions">
 
-                            <button class="secondary" id="pauseBtn">
+                            <button class="secondary"
+                                    id="pauseBtn">
+
                                 <i data-icon="pause"></i>
+
                                 Pause
+
                             </button>
 
-                            <button class="secondary" id="cancelBtn">
+                            <button class="secondary"
+                                    id="cancelBtn">
+
                                 <i data-icon="x"></i>
+
                                 Cancel
+
                             </button>
 
                             <span>
-                                Accelerated animation · not a live transfer
+                                Accelerated animation ·
+                                not a live transfer
                             </span>
 
                         </div>
@@ -588,17 +959,20 @@
 
                 </section>
 
-                <!-- ==============================
-                     PERFORMANCE PANEL
-                =============================== -->
+                <!-- =========================================
+                     PERFORMANCE
+                ========================================== -->
 
                 <section class="panel performance-panel">
 
                     <div class="panel-heading">
 
                         <div>
+
                             <h2>Performance</h2>
+
                             <p>Model your connection.</p>
+
                         </div>
 
                         <div class="panel-icon">
@@ -608,13 +982,17 @@
                     </div>
 
                     <div class="perf-value">
-                        <strong id="bandwidthValue">125</strong>
+
+                        <strong id="bandwidthValue">
+                            125
+                        </strong>
+
                         <span>Mbps</span>
+
                     </div>
 
-                    <!-- BANDWIDTH CHART -->
-
-                    <div class="chart" aria-hidden="true">
+                    <div class="chart"
+                         aria-hidden="true">
 
                         <div class="gridline g1"></div>
                         <div class="gridline g2"></div>
@@ -676,8 +1054,15 @@
                            step="5">
 
                     <div class="range-caption">
-                        <span id="bandwidthMin">100 Mbps</span>
-                        <span id="bandwidthMax">150 Mbps</span>
+
+                        <span id="bandwidthMin">
+                            100 Mbps
+                        </span>
+
+                        <span id="bandwidthMax">
+                            150 Mbps
+                        </span>
+
                     </div>
 
                     <div class="limit">
@@ -685,7 +1070,10 @@
                         <i data-icon="info"></i>
 
                         <span id="capacityNote">
-                            At 90% efficiency, up to 12.66 GB in 15 minutes.
+
+                            At 90% efficiency, up to
+                            12.66 GB in 15 minutes.
+
                         </span>
 
                     </div>
@@ -694,21 +1082,30 @@
 
             </div>
 
-            <!-- ==============================
+            <!-- =============================================
                  TRANSFER HISTORY
-            =============================== -->
+            ============================================== -->
 
-            <section class="panel history-panel" id="historyArea">
+            <section class="panel history-panel"
+                     id="historyArea">
 
                 <div class="panel-heading">
 
                     <div>
+
                         <h2>Recent transfers</h2>
-                        <p>Sample and completed demo activity.</p>
+
+                        <p>
+                            Sample and completed demo activity.
+                        </p>
+
                     </div>
 
-                    <button class="text-button" id="viewHistory">
+                    <button class="text-button"
+                            id="viewHistory">
+
                         View history
+
                     </button>
 
                 </div>
@@ -718,6 +1115,7 @@
                     <table>
 
                         <thead>
+
                             <tr>
                                 <th>File name</th>
                                 <th>Recipient</th>
@@ -725,6 +1123,7 @@
                                 <th>Size</th>
                                 <th>Status</th>
                             </tr>
+
                         </thead>
 
                         <tbody id="historyRows"></tbody>
@@ -735,9 +1134,9 @@
 
             </section>
 
-            <!-- ==============================
+            <!-- =============================================
                  RECEIVE FILES PAGE
-            =============================== -->
+            ============================================== -->
 
             <section id="receiveArea"
                      class="panel mode-page"
@@ -746,8 +1145,13 @@
                 <div class="panel-heading">
 
                     <div>
+
                         <h2>Receive files</h2>
-                        <p>Pair another device using a temporary code.</p>
+
+                        <p>
+                            Authenticate and pair an incoming device.
+                        </p>
+
                     </div>
 
                     <div class="panel-icon">
@@ -768,61 +1172,275 @@
 
                         </div>
 
-                        <h3>Ready to receive</h3>
+                        <h3>Pair another device</h3>
 
-                        <p>Demo receiver is visible to nearby peers.</p>
+                        <p>
+                            Enable offline receiver mode to accept
+                            a secure local pairing request.
+                        </p>
 
                     </div>
 
                     <div class="receive-form">
 
-                        <div class="mode-switch">
+                        <!-- RECEIVE MODE SWITCH -->
+
+                        <div class="mode-switch"
+                             role="group"
+                             aria-label="Receive mode">
 
                             <button class="mode receive-mode selected"
-                                    data-receive="online">
+                                    data-receive="online"
+                                    aria-pressed="true">
+
                                 <i data-icon="globe"></i>
+
                                 Online
+
                             </button>
 
                             <button class="mode receive-mode"
-                                    data-receive="offline">
+                                    data-receive="offline"
+                                    aria-pressed="false">
+
                                 <i data-icon="wifi"></i>
+
                                 Offline
+
                             </button>
 
                         </div>
 
-                        <label class="field-label">
-                            Your demo pairing code
-                        </label>
+                        <!-- ONLINE DEMO RECEIVER -->
 
-                        <div id="receiveCode" class="receive-code">
-                            HT-4821
-                        </div>
+                        <div id="receiveOnlineControls">
 
-                        <div class="row-buttons">
+                            <span class="field-label"
+                                  id="receiveCodeLabel">
 
-                            <button id="copyCode" class="primary">
-                                <i data-icon="copy"></i>
-                                Copy code
-                            </button>
+                                Your demo pairing code
 
-                            <button id="newCode" class="secondary">
-                                <i data-icon="refresh"></i>
-                                New code
-                            </button>
-
-                        </div>
-
-                        <div class="limit">
-
-                            <i data-icon="info"></i>
-
-                            <span>
-                                Pairing in this prototype is simulated.
-                                No network discovery or incoming connections
-                                are opened.
                             </span>
+
+                            <div id="receiveCode"
+                                 class="receive-code"
+                                 aria-labelledby="receiveCodeLabel">
+
+                                HT-4821
+
+                            </div>
+
+                            <div class="row-buttons">
+
+                                <button id="copyCode"
+                                        class="primary">
+
+                                    <i data-icon="copy"></i>
+
+                                    Copy code
+
+                                </button>
+
+                                <button id="newCode"
+                                        class="secondary">
+
+                                    <i data-icon="refresh"></i>
+
+                                    New code
+
+                                </button>
+
+                            </div>
+
+                            <div class="limit">
+
+                                <i data-icon="info"></i>
+
+                                <span>
+
+                                    Online pairing remains a
+                                    simulation. No internet
+                                    connection is opened.
+
+                                </span>
+
+                            </div>
+
+                        </div>
+
+                        <!-- =================================
+                             REAL OFFLINE RECEIVER
+                        ================================== -->
+
+                        <div id="receiveOfflineControls"
+                             class="offline-fields"
+                             hidden>
+
+                            <!-- LOCAL DEVICE FINGERPRINT -->
+
+                            <div class="offline-field">
+
+                                <span class="field-label"
+                                      id="localFingerprintLabel">
+
+                                    Your device fingerprint
+
+                                </span>
+
+                                <code id="localFingerprint"
+                                      class="fingerprint-value"
+                                      aria-labelledby="localFingerprintLabel">
+
+                                    Not available
+
+                                </code>
+
+                                <button id="copyFingerprint"
+                                        class="text-button"
+                                        disabled>
+
+                                    <i data-icon="copy"></i>
+
+                                    Copy fingerprint
+
+                                </button>
+
+                            </div>
+
+                            <!-- NETWORK INTERFACE -->
+
+                            <div class="offline-field">
+
+                                <label class="field-label"
+                                       for="receiveInterface">
+
+                                    Local network interface
+
+                                </label>
+
+                                <select id="receiveInterface">
+
+                                    <option value="">
+                                        Select a network interface
+                                    </option>
+
+                                </select>
+
+                            </div>
+
+                            <!-- EXPECTED SENDER IDENTITY -->
+
+                            <div class="offline-field">
+
+                                <label class="field-label"
+                                       for="receiverPeerFingerprint">
+
+                                    Expected sender fingerprint
+
+                                </label>
+
+                                <input id="receiverPeerFingerprint"
+                                       type="text"
+                                       placeholder="Enter sender fingerprint"
+                                       maxlength="64"
+                                       autocomplete="off"
+                                       autocapitalize="off"
+                                       spellcheck="false">
+
+                                <div class="tiny-note">
+
+                                    Confirm the sender's fingerprint
+                                    independently before opening
+                                    the receiver.
+
+                                </div>
+
+                            </div>
+
+                            <!-- RECEIVER ACTIONS -->
+
+                            <div class="offline-actions">
+
+                                <button id="startReceiver"
+                                        class="primary"
+                                        disabled>
+
+                                    <i data-icon="wifi"></i>
+
+                                    Start receiver
+
+                                </button>
+
+                                <button id="cancelReceiver"
+                                        class="secondary"
+                                        disabled>
+
+                                    <i data-icon="x"></i>
+
+                                    Stop receiver
+
+                                </button>
+
+                            </div>
+
+                            <!-- RECEIVER ENDPOINT -->
+
+                            <div class="offline-field">
+
+                                <span class="field-label"
+                                      id="receiverEndpointLabel">
+
+                                    Your receiver address
+
+                                </span>
+
+                                <output id="receiverEndpoint"
+                                        class="endpoint-value"
+                                        aria-labelledby="receiverEndpointLabel">
+
+                                    —
+
+                                </output>
+
+                                <button id="copyEndpoint"
+                                        class="text-button"
+                                        disabled>
+
+                                    <i data-icon="copy"></i>
+
+                                    Copy address
+
+                                </button>
+
+                            </div>
+
+                            <!-- LIVE STATUS -->
+
+                            <div id="receiverStatus"
+                                 class="offline-status"
+                                 role="status"
+                                 aria-live="polite">
+
+                                Receiver is idle.
+
+                            </div>
+
+                            <div class="limit">
+
+                                <i data-icon="shield"></i>
+
+                                <span>
+
+                                    The receiver opens a temporary
+                                    pairing window of up to 60 seconds.
+
+                                    Successful pairing authenticates
+                                    the sender but does not yet
+                                    receive file contents.
+
+                                </span>
+
+                            </div>
 
                         </div>
 
@@ -832,9 +1450,9 @@
 
             </section>
 
-            <!-- ==============================
+            <!-- =============================================
                  DEVICES PAGE
-            =============================== -->
+            ============================================== -->
 
             <section id="devicesArea"
                      class="panel mode-page"
@@ -843,24 +1461,38 @@
                 <div class="panel-heading">
 
                     <div>
+
                         <h2>Devices</h2>
-                        <p>Sample peers for testing the interface.</p>
+
+                        <p>
+
+                            Discover nearby HyperTransfer devices
+                            and explore online demo peers.
+
+                        </p>
+
                     </div>
 
-                    <button id="discoverAll" class="secondary">
+                    <button id="discoverAll"
+                            class="secondary">
+
                         <i data-icon="refresh"></i>
+
                         Refresh
+
                     </button>
 
                 </div>
 
-                <div id="allDevices" class="all-devices"></div>
+                <div id="allDevices"
+                     class="all-devices">
+                </div>
 
             </section>
 
-            <!-- ==============================
+            <!-- =============================================
                  SETTINGS PAGE
-            =============================== -->
+            ============================================== -->
 
             <section id="settingsArea"
                      class="panel mode-page"
@@ -869,8 +1501,16 @@
                 <div class="panel-heading">
 
                     <div>
+
                         <h2>Settings</h2>
-                        <p>Adjust assumptions used by the transfer estimator.</p>
+
+                        <p>
+
+                            Adjust assumptions used by the
+                            transfer estimator.
+
+                        </p>
+
                     </div>
 
                     <div class="panel-icon">
@@ -882,13 +1522,27 @@
                 <div class="setting-row">
 
                     <div>
-                        <strong>Effective bandwidth efficiency</strong>
-                        <p>Allow for protocol overhead and bottlenecks.</p>
+
+                        <strong>
+
+                            Effective bandwidth efficiency
+
+                        </strong>
+
+                        <p>
+
+                            Allow for protocol overhead
+                            and bottlenecks.
+
+                        </p>
+
                     </div>
 
                     <div class="setting-control">
 
-                        <strong id="efficiencyValue">90%</strong>
+                        <strong id="efficiencyValue">
+                            90%
+                        </strong>
 
                         <input id="efficiency"
                                type="range"
@@ -903,31 +1557,62 @@
                 <div class="setting-row">
 
                     <div>
+
                         <strong>Transfer time target</strong>
 
                         <p>
-                            Highlighted when the calculated estimate
-                            exceeds 15 minutes.
+
+                            Highlighted when the calculated
+                            estimate exceeds 15 minutes.
+
                         </p>
+
                     </div>
 
-                    <span class="status-tag">15 min</span>
+                    <span class="status-tag">
+                        15 min
+                    </span>
 
                 </div>
 
                 <div class="setting-row">
 
                     <div>
-                        <strong>Prototype mode</strong>
+
+                        <strong>Offline discovery</strong>
 
                         <p>
-                            File metadata stays in this browser session;
-                            no file bytes are uploaded or transferred.
+
+                            Discover and authenticate devices
+                            over a supported local network.
+
                         </p>
+
                     </div>
 
                     <span class="status-tag">
-                        Simulation only
+                        Implemented
+                    </span>
+
+                </div>
+
+                <div class="setting-row">
+
+                    <div>
+
+                        <strong>File transfer engine</strong>
+
+                        <p>
+
+                            The current implementation does not
+                            transmit file contents.
+
+                        </p>
+
+                    </div>
+
+                    <span class="status-tag">
+                        Pending
                     </span>
 
                 </div>
@@ -939,11 +1624,17 @@
             <footer>
 
                 <span>
-                    HyperTransfer prototype · No real data transmission
+
+                    HyperTransfer · Development preview ·
+                    No file bytes transmitted
+
                 </span>
 
                 <span>
-                    Designed for speed. Built around the 15-minute target.
+
+                    Designed for speed.
+                    Built around the 15-minute target.
+
                 </span>
 
             </footer>
@@ -954,20 +1645,22 @@
 
 </div>
 
-<!-- ==============================
+<!-- =========================================================
      TOAST NOTIFICATIONS
-=============================== -->
+========================================================== -->
 
 <div id="toast"
      role="status"
      aria-live="polite">
 </div>
 
-<!-- ==============================
+<!-- =========================================================
      HELP MODAL
-=============================== -->
+========================================================== -->
 
-<div class="modal-backdrop" id="modal" hidden>
+<div class="modal-backdrop"
+     id="modal"
+     hidden>
 
     <div class="modal">
 
@@ -982,32 +1675,47 @@
         <h2>About HyperTransfer</h2>
 
         <p>
-            This is a visual and interactive UI prototype,
-            not the production transfer engine. It simulates
-            sending, receiving, and device pairing and calculates
-            realistic idealized timing using your selected bandwidth,
-            efficiency, and file size.
+
+            HyperTransfer supports native file selection,
+            local-network discovery and authenticated
+            offline device pairing.
+
         </p>
 
         <p>
-            A 100–150 Mbps connection cannot transmit arbitrary
-            500 GB–1 TB files in 15 minutes.
-            No files leave this browser.
+
+            Online transfers remain simulated. Real file
+            transmission is not yet enabled.
+
         </p>
 
-        <button id="closeModal2" class="primary">
+        <p>
+
+            The 15-minute target is evaluated using assumed
+            bandwidth, efficiency and file size.
+
+            A 100–150 Mbps connection cannot transmit
+            arbitrary 500 GB–1 TB files within 15 minutes.
+
+        </p>
+
+        <button id="closeModal2"
+                class="primary">
+
             Understood
+
         </button>
 
     </div>
 
 </div>
 
-<!-- ==============================
+<!-- =========================================================
      JAVASCRIPT INTEGRATION
-=============================== -->
+========================================================== -->
 
 <script src="native-bridge.js"></script>
+
 <script src="app.js"></script>
 
 </body>
