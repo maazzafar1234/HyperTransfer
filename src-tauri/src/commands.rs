@@ -24,9 +24,7 @@ pub fn app_info() -> AppInfo {
 
 // Open the native file picker
 #[tauri::command]
-pub async fn pick_native_files(
-    app: AppHandle,
-) -> Result<Option<SelectionMetadata>, String> {
+pub async fn pick_native_files(app: AppHandle) -> Result<Option<SelectionMetadata>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let Some(picked) = app
             .dialog()
@@ -45,16 +43,11 @@ pub async fn pick_native_files(
         // Convert selected files into native paths
         let paths = picked
             .into_iter()
-            .map(|file| {
-                file.into_path()
-                    .map_err(|error| error.to_string())
-            })
+            .map(|file| file.into_path().map_err(|error| error.to_string()))
             .collect::<Result<Vec<PathBuf>, String>>()?;
 
         // Inspect and store selected file metadata
-        let selected = app
-            .state::<SelectionState>()
-            .replace(paths);
+        let selected = app.state::<SelectionState>().replace(paths);
 
         selected.map(Some)
     })
@@ -72,9 +65,7 @@ pub fn get_native_selection(
 
 // Clear currently selected files
 #[tauri::command]
-pub fn clear_native_selection(
-    state: State<'_, SelectionState>,
-) -> Result<(), String> {
+pub fn clear_native_selection(state: State<'_, SelectionState>) -> Result<(), String> {
     state.clear()
 }
 
@@ -87,20 +78,14 @@ struct SelectionEvent {
 }
 
 // Handle native drag-and-drop events
-pub fn handle_native_drop(
-    app: AppHandle,
-    paths: Vec<PathBuf>,
-) {
+pub fn handle_native_drop(app: AppHandle, paths: Vec<PathBuf>) {
     // Prevent duplicate drag-and-drop events
     if !app.state::<SelectionState>().accept_drop(&paths) {
         return;
     }
 
     tauri::async_runtime::spawn_blocking(move || {
-        let message = match app
-            .state::<SelectionState>()
-            .replace(paths)
-        {
+        let message = match app.state::<SelectionState>().replace(paths) {
             Ok(selection) => SelectionEvent {
                 selection: Some(selection),
                 error: None,
@@ -113,10 +98,7 @@ pub fn handle_native_drop(
         };
 
         // Notify the JavaScript frontend
-        let _ = app.emit(
-            "native-file-selection",
-            message,
-        );
+        let _ = app.emit("native-file-selection", message);
     });
 }
 

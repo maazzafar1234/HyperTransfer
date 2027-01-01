@@ -38,14 +38,10 @@ pub struct SelectionState {
 }
 
 // Calculate total file size safely
-fn checked_total(
-    sizes: impl IntoIterator<Item = u64>,
-) -> Result<u64, String> {
+fn checked_total(sizes: impl IntoIterator<Item = u64>) -> Result<u64, String> {
     sizes.into_iter().try_fold(0u64, |sum, size| {
-        sum.checked_add(size).ok_or_else(|| {
-            "Combined file size exceeds supported byte accounting."
-                .to_string()
-        })
+        sum.checked_add(size)
+            .ok_or_else(|| "Combined file size exceeds supported byte accounting.".to_string())
     })
 }
 
@@ -64,15 +60,13 @@ fn inspect(paths: Vec<PathBuf>) -> Result<Selection, String> {
 
         let name = path
             .file_name()
-            .ok_or_else(|| {
-                "Select a regular file, not a directory.".to_string()
-            })?
+            .ok_or_else(|| "Select a regular file, not a directory.".to_string())?
             .to_string_lossy()
             .into_owned();
 
         // Read only the file metadata
-        let metadata = fs::metadata(&path)
-            .map_err(|error| format!("Cannot inspect {name}: {error}"))?;
+        let metadata =
+            fs::metadata(&path).map_err(|error| format!("Cannot inspect {name}: {error}"))?;
 
         // Reject directories and non-regular files
         if !metadata.is_file() {
@@ -102,10 +96,7 @@ fn inspect(paths: Vec<PathBuf>) -> Result<Selection, String> {
 
     Ok(Selection {
         paths: accepted,
-        metadata: SelectionMetadata {
-            files,
-            total_bytes,
-        },
+        metadata: SelectionMetadata { files, total_bytes },
     })
 }
 
@@ -132,18 +123,14 @@ impl SelectionState {
     }
 
     // Replace previously selected files
-    pub fn replace(
-        &self,
-        paths: Vec<PathBuf>,
-    ) -> Result<SelectionMetadata, String> {
+    pub fn replace(&self, paths: Vec<PathBuf>) -> Result<SelectionMetadata, String> {
         let selection = inspect(paths)?;
         let metadata = selection.metadata.clone();
 
         *self
             .current
             .lock()
-            .map_err(|_| "Selection state unavailable.".to_string())? =
-            Some(selection);
+            .map_err(|_| "Selection state unavailable.".to_string())? = Some(selection);
 
         Ok(metadata)
     }
@@ -153,24 +140,19 @@ impl SelectionState {
         *self
             .current
             .lock()
-            .map_err(|_| "Selection state unavailable.".to_string())? =
-            None;
+            .map_err(|_| "Selection state unavailable.".to_string())? = None;
 
         Ok(())
     }
 
     // Retrieve currently selected files
-    pub fn snapshot(
-        &self,
-    ) -> Result<Option<SelectionMetadata>, String> {
+    pub fn snapshot(&self) -> Result<Option<SelectionMetadata>, String> {
         let current = self
             .current
             .lock()
             .map_err(|_| "Selection state unavailable.".to_string())?;
 
-        Ok(current
-            .as_ref()
-            .map(|selection| selection.metadata.clone()))
+        Ok(current.as_ref().map(|selection| selection.metadata.clone()))
     }
 }
 
@@ -231,18 +213,13 @@ mod tests {
         let a = dir.join("a.txt");
         let b = dir.join("empty.bin");
 
-        fs::File::create(&a)
-            .unwrap()
-            .write_all(b"hello")
-            .unwrap();
+        fs::File::create(&a).unwrap().write_all(b"hello").unwrap();
 
         fs::File::create(&b).unwrap();
 
         let state = SelectionState::default();
 
-        let selected = state
-            .replace(vec![a.clone(), b.clone(), a])
-            .unwrap();
+        let selected = state.replace(vec![a.clone(), b.clone(), a]).unwrap();
 
         assert_eq!(selected.total_bytes, "5");
         assert_eq!(selected.files.len(), 2);
@@ -252,10 +229,7 @@ mod tests {
         // Invalid selections must preserve the previous selection
         assert!(state.replace(vec![dir.clone()]).is_err());
 
-        assert_eq!(
-            state.snapshot().unwrap().unwrap().total_bytes,
-            "5"
-        );
+        assert_eq!(state.snapshot().unwrap().unwrap().total_bytes, "5");
 
         state.clear().unwrap();
 
