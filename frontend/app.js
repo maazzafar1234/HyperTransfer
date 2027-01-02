@@ -10,11 +10,16 @@ const nativeBridge =
 // ============================================================
 
 let selectingNative = false;
+let destinationBusy = false;
+let interfacesBusy = false;
 let scanBusy = false;
-let pairBusy = false;
-let receiverBusy = false;
-let receiverTimer = null;
-let pairGeneration = 0;
+let operationBusy = false;
+let pollBusy = false;
+let pollTimer = null;
+let pollGeneration = 0;
+
+const completedJobs = new Set();
+const liveLabels = new Map();
 
 const onlinePeers = [
     {
@@ -35,30 +40,28 @@ const onlinePeers = [
 
 const state = {
     mode: "online",
+    receiveMode: "online",
     onlineSpeed: 125,
     offlineSpeed: 1000,
     efficiency: 90,
+    page: "overview",
+
     file: null,
     selected: 0,
-    paired: false,
-    transfer: null,
-    page: "overview",
-    receiveMode: "online",
-    receiveCode: "HT-4821",
+    onlinePaired: false,
+    confirmedRecipient: null,
 
+    receiveCode: "HT-4821",
     localDevice: null,
     interfaces: [],
     offlinePeers: [],
-    offlineReceipt: null,
+    destination: null,
 
-    receiver: {
-        phase: "idle",
-        endpoint: null,
-        advertising: false,
-        receipt: null,
-        warning: null,
-        error: null
-    }
+    nativeReady: false,
+    statusReady: false,
+    live: null,
+    demo: null,
+    activityKind: null
 };
 
 const history = [
@@ -102,16 +105,12 @@ function setDisabled(id, disabled) {
     const element = $(id);
 
     if (element) {
-        element.disabled = disabled;
+        element.disabled = Boolean(disabled);
     }
 }
 
 function bind(id, event, handler) {
-    const element = $(id);
-
-    if (element) {
-        element.addEventListener(event, handler);
-    }
+    $(id)?.addEventListener(event, handler);
 }
 
 function inputValue(id) {
@@ -139,7 +138,7 @@ const glyphs = {
 
     history: '<path d="M3 12a9 9 0 1 1 2.6 6.4M3 4v8h8m1-5v5l3 2"/>',
 
-    settings: '<circle cx="12" cy="12" r="3"/><path d="m10 3-1 3-2 .8-3-.7-2 3 2 2.2v2.4l-2 2.2 2 3 3-.7 2 .8 1 3h4l1-3 2-.8 3 .7 2-3-2-2.2v-2.4l2-2.2-2-3-3 .7-2-.8-1-3z"/>',
+    settings: '<circle cx="12" cy="12" r="3"/><path d="m10 3-1 3-2 .8-3-.7-2 3 2 2.2v2.4l-2 2.2 2 3 3-.7 2 .8 1 3h4l1-3 2-.8 3 .7 2-3-2-2.2-2-2.4 2-2.2-2-3-3 .7-2-.8-1-3z"/>',
 
     info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/>',
 
@@ -169,15 +168,15 @@ const glyphs = {
 
     phone: '<rect x="6" y="2" width="12" height="20" rx="2"/><path d="M11 18h2"/>',
 
-    check: '<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>'
+    check: '<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>',
+
+    folder: '<path d="M3 7h7l2 2h9v11H3zM3 7V4h7l2 3"/>'
 };
 
 function icon(name) {
-    return (
-        '<svg viewBox="0 0 24 24" aria-hidden="true">' +
+    return '<svg viewBox="0 0 24 24" aria-hidden="true">' +
         (glyphs[name] || glyphs.file) +
-        "</svg>"
-    );
+        "</svg>";
 }
 
 function paintIcons(root = document) {
@@ -191,13 +190,11 @@ function buttonLabel(id, iconName, text) {
 
     if (!button) return;
 
-    button.replaceChildren();
-
     const element = document.createElement("i");
 
     element.dataset.icon = iconName;
 
-    button.append(
+    button.replaceChildren(
         element,
         document.createTextNode(" " + text)
     );
@@ -212,7 +209,7 @@ function buttonLabel(id, iconName, text) {
 let toastTimer = null;
 
 function toast(message) {
-    $("toast").textContent = message;
+    setText("toast", message);
 
     $("toast").classList.add("visible");
 
@@ -220,21 +217,34 @@ function toast(message) {
 
     toastTimer = setTimeout(() => {
         $("toast").classList.remove("visible");
-    }, 3200);
+    }, 3500);
 }
 
-function offlineStatus(message) {
-    setText("offlinePairStatus", message);
+async function copyText(value, label) {
+    if (!value) {
+        toast(label + " is not available.");
+        return;
+    }
+
+    try {
+        await navigator.clipboard.writeText(value);
+
+        toast(label + " copied.");
+    } catch {
+        toast(
+            "Clipboard unavailable. Copy the displayed value manually."
+        );
+    }
 }
 
 // ============================================================
 // FILE SIZE AND TIME UTILITIES
 // ============================================================
 
-function humanTime(t) {
-    if (!Number.isFinite(t)) return "—";
+function humanTime(seconds) {
+    if (!Number.isFinite(seconds)) return "—";
 
-    t = Math.max(0, Math.ceil(t));
+    const t = Math.max(0, Math.ceil(seconds));
 
     if (t < 60) return t + "s";
 
@@ -252,6 +262,8 @@ function humanTime(t) {
 }
 
 function humanGB(gb) {
+    if (!Number.isFinite(gb)) return "—";
+
     if (gb >= 1000) {
         return (gb / 1000).toLocaleString(undefined, {
             maximumFractionDigits: 2
@@ -275,6 +287,31 @@ function humanGB(gb) {
     }) + " GB";
 }
 
+function humanBytes(value) {
+    try {
+        // Preserve exact accounting in Rust and BigInt.
+        // Number is used only for approximate display.
+        return humanGB(
+            Number(BigInt(value)) / 1e9
+        );
+    } catch {
+        return "—";
+    }
+}
+
+function formatSpeed(value) {
+    if (!Number.isFinite(value)) return "—";
+
+    return value.toFixed(2) + " MB/s";
+}
+
+function percentage(value) {
+    return Math.min(
+        100,
+        Math.max(0, Number(value) || 0)
+    );
+}
+
 const speed = () =>
     state.mode === "online"
         ? state.onlineSpeed
@@ -289,6 +326,174 @@ const available = () =>
         : state.offlinePeers;
 
 // ============================================================
+// TRANSFER LOCKS
+// ============================================================
+
+function liveRunning() {
+    return state.live?.running === true;
+}
+
+function demoRunning() {
+    return Boolean(
+        state.demo &&
+        ["running", "paused"].includes(
+            state.demo.status
+        )
+    );
+}
+
+function networkLocked() {
+    return (
+        operationBusy ||
+        liveRunning() ||
+        demoRunning()
+    );
+}
+
+function nativeAvailable() {
+    return Boolean(
+        nativeBridge &&
+        state.nativeReady &&
+        state.statusReady
+    );
+}
+
+// ============================================================
+// APPLICATION CONTROL STATE
+// ============================================================
+
+function updateControls() {
+    const locked = networkLocked();
+
+    const progress = state.live?.progress;
+
+    const receiving =
+        progress?.direction === "receive";
+
+    const canCancel =
+        liveRunning() &&
+        !operationBusy &&
+        !progress?.cancelRequested;
+
+    const canStartNative =
+        nativeAvailable() &&
+        !locked;
+
+    setDisabled("onlineBtn", locked);
+    setDisabled("offlineBtn", locked);
+
+    setDisabled(
+        "chooseFiles",
+        locked || selectingNative
+    );
+
+    setDisabled(
+        "clearFile",
+        locked || selectingNative
+    );
+
+    document.querySelectorAll(".chip").forEach(button => {
+        button.disabled = locked || selectingNative;
+    });
+
+    setDisabled("peerEndpoint", locked);
+    setDisabled("peerFingerprint", locked);
+
+    setDisabled(
+        "offlinePairBtn",
+        !canStartNative ||
+        !inputValue("peerEndpoint") ||
+        !validFingerprint(inputValue("peerFingerprint"))
+    );
+
+    setDisabled(
+        "receiveInterface",
+        locked || interfacesBusy || !nativeAvailable()
+    );
+
+    setDisabled(
+        "receiverPeerFingerprint",
+        locked || !nativeAvailable()
+    );
+
+    setDisabled(
+        "pickReceiveDirectory",
+        !canStartNative || destinationBusy
+    );
+
+    setDisabled(
+        "clearReceiveDirectory",
+        !canStartNative ||
+        destinationBusy ||
+        !state.destination
+    );
+
+    setDisabled(
+        "startReceiver",
+        !canStartNative ||
+        destinationBusy ||
+        interfacesBusy ||
+        !state.destination ||
+        !inputValue("receiveInterface") ||
+        !validFingerprint(
+            inputValue("receiverPeerFingerprint")
+        )
+    );
+
+    setDisabled(
+        "cancelReceiver",
+        !receiving || !canCancel
+    );
+
+    setDisabled(
+        "copyEndpoint",
+        !receiving ||
+        !liveRunning() ||
+        !state.live?.listenerEndpoint
+    );
+
+    document
+        .querySelectorAll(".receive-mode")
+        .forEach(button => {
+            button.disabled = locked;
+        });
+
+    const confirmed = state.confirmedRecipient;
+
+    const matchingRecipient = Boolean(
+        confirmed &&
+        confirmed.endpoint === inputValue("peerEndpoint") &&
+        confirmed.fingerprint ===
+            inputValue("peerFingerprint").toLowerCase()
+    );
+
+    const offlineCanSend =
+        canStartNative &&
+        !selectingNative &&
+        Boolean(state.file?.native) &&
+        !state.file?.sample &&
+        matchingRecipient;
+
+    const onlineCanDemo =
+        !locked &&
+        !selectingNative &&
+        Boolean(state.file) &&
+        (!nativeBridge || state.statusReady);
+
+    setDisabled(
+        "startBtn",
+        state.mode === "offline"
+            ? !offlineCanSend
+            : !onlineCanDemo
+    );
+
+    if (state.activityKind === "live") {
+        setDisabled("pauseBtn", true);
+        setDisabled("cancelBtn", !canCancel);
+    }
+}
+
+// ============================================================
 // LOCAL DEVICE IDENTITY
 // ============================================================
 
@@ -296,8 +501,7 @@ async function loadLocalDevice() {
     if (!nativeBridge) {
         setText("localFingerprint", "Desktop app required");
         setText("senderFingerprint", "Desktop app required");
-
-        return null;
+        return;
     }
 
     try {
@@ -315,31 +519,10 @@ async function loadLocalDevice() {
         setDisabled("copyFingerprint", false);
         setDisabled("copySenderFingerprint", false);
 
-        return device;
-
     } catch (error) {
         toast(
-            "Could not retrieve device identity: " +
+            "Device identity unavailable: " +
             String(error)
-        );
-
-        return null;
-    }
-}
-
-async function copyText(value, label) {
-    if (!value) {
-        toast(label + " is not available.");
-        return;
-    }
-
-    try {
-        await navigator.clipboard.writeText(value);
-
-        toast(label + " copied.");
-    } catch {
-        toast(
-            "Clipboard unavailable. Copy the displayed value manually."
         );
     }
 }
@@ -351,15 +534,24 @@ async function copyText(value, label) {
 async function loadLocalInterfaces() {
     const select = $("receiveInterface");
 
-    if (!nativeBridge || !select) return;
-
-    if (receiverBusy || state.receiver.phase === "listening") {
+    if (
+        !nativeBridge ||
+        !select ||
+        interfacesBusy ||
+        networkLocked()
+    ) {
         return;
     }
 
+    interfacesBusy = true;
+
+    updateControls();
+
     try {
-        state.interfaces =
+        const interfaces =
             await nativeBridge.getLocalInterfaces();
+
+        state.interfaces = interfaces;
 
         const previous = select.value;
 
@@ -369,6 +561,7 @@ async function loadLocalInterfaces() {
             document.createElement("option");
 
         placeholder.value = "";
+
         placeholder.textContent =
             "Select a network interface";
 
@@ -376,7 +569,7 @@ async function loadLocalInterfaces() {
 
         const seen = new Set();
 
-        for (const item of state.interfaces) {
+        for (const item of interfaces) {
             if (seen.has(item.address)) continue;
 
             seen.add(item.address);
@@ -398,21 +591,98 @@ async function loadLocalInterfaces() {
             select.value = [...seen][0];
         }
 
-        if (seen.size === 0) {
-            setText(
-                "receiverStatus",
-                "No supported local network interface found."
-            );
-        }
-
     } catch (error) {
         toast(
             "Network detection failed: " +
             String(error)
         );
+
+    } finally {
+        interfacesBusy = false;
+
+        updateControls();
+    }
+}
+
+// ============================================================
+// NATIVE DESTINATION SELECTION
+// ============================================================
+
+function renderDestination() {
+    setText(
+        "receiveDestinationPath",
+        state.destination?.displayPath ||
+        "No destination folder selected"
+    );
+
+    updateControls();
+}
+
+async function chooseReceiveDirectory() {
+    if (
+        !nativeAvailable() ||
+        destinationBusy ||
+        networkLocked()
+    ) {
+        return;
     }
 
-    updateReceiverControls();
+    destinationBusy = true;
+
+    updateControls();
+
+    try {
+        const destination =
+            await nativeBridge.pickReceiveDirectory();
+
+        if (destination) {
+            state.destination = destination;
+
+            toast("Receive destination selected.");
+        }
+
+    } catch (error) {
+        toast(
+            "Could not choose destination: " +
+            String(error)
+        );
+
+    } finally {
+        destinationBusy = false;
+
+        renderDestination();
+    }
+}
+
+async function clearReceiveDirectory() {
+    if (
+        !nativeAvailable() ||
+        destinationBusy ||
+        networkLocked()
+    ) {
+        return;
+    }
+
+    destinationBusy = true;
+
+    updateControls();
+
+    try {
+        await nativeBridge.clearReceiveDirectory();
+
+        state.destination = null;
+
+    } catch (error) {
+        toast(
+            "Could not clear destination: " +
+            String(error)
+        );
+
+    } finally {
+        destinationBusy = false;
+
+        renderDestination();
+    }
 }
 
 // ============================================================
@@ -423,12 +693,7 @@ async function scanNearbyDevices() {
     if (scanBusy) return;
 
     if (!nativeBridge) {
-        offlineStatus(
-            "Open the HyperTransfer desktop app for real discovery."
-        );
-
-        toast("Desktop application required.");
-
+        toast("Open the desktop app for real discovery.");
         return;
     }
 
@@ -437,7 +702,7 @@ async function scanNearbyDevices() {
     setDisabled("refreshDevices", true);
     setDisabled("discoverAll", true);
 
-    toast("Searching for nearby HyperTransfer devices...");
+    toast("Searching for nearby devices...");
 
     try {
         const records =
@@ -449,26 +714,26 @@ async function scanNearbyDevices() {
             icon: "laptop",
             mode: "offline",
             meta: "Local network · Unverified",
-            serviceName: record.serviceName,
-            endpoints: Array.isArray(record.endpoints)
-                ? record.endpoints
-                : [],
-            protocolVersion: record.protocolVersion
+            endpoints:
+                Array.isArray(record.endpoints)
+                    ? record.endpoints.filter(
+                        value => typeof value === "string"
+                    )
+                    : []
         }));
 
         if (state.mode === "offline") {
             state.selected = -1;
-
             renderPeers();
         }
 
         renderAllDevices();
 
         toast(
-            state.offlinePeers.length === 0
-                ? "No nearby receivers found. Try manual IP pairing."
-                : state.offlinePeers.length +
+            state.offlinePeers.length
+                ? state.offlinePeers.length +
                   " nearby device(s) discovered."
+                : "No receivers found. Try a manual address."
         );
 
     } catch (error) {
@@ -495,47 +760,99 @@ async function scanNearbyDevices() {
 }
 
 // ============================================================
+// OFFLINE RECIPIENT CONFIRMATION
+// ============================================================
+
+function invalidateRecipient() {
+    state.confirmedRecipient = null;
+
+    setText(
+        "offlinePairBtn",
+        "Confirm details"
+    );
+
+    setText(
+        "offlinePairStatus",
+        "Enter and independently verify the receiver's fingerprint."
+    );
+
+    updateControls();
+}
+
+function confirmRecipient() {
+    if (
+        !nativeAvailable() ||
+        networkLocked() ||
+        state.mode !== "offline"
+    ) {
+        return;
+    }
+
+    const endpoint =
+        inputValue("peerEndpoint");
+
+    const fingerprint =
+        inputValue("peerFingerprint").toLowerCase();
+
+    if (!endpoint) {
+        toast("Enter the receiver's IP address and port.");
+        return;
+    }
+
+    if (!validFingerprint(fingerprint)) {
+        toast("Enter a valid 64-character fingerprint.");
+        return;
+    }
+
+    state.confirmedRecipient = {
+        endpoint,
+        fingerprint
+    };
+
+    setText(
+        "offlinePairBtn",
+        "Details confirmed"
+    );
+
+    setText(
+        "offlinePairStatus",
+        "Ready to authenticate when the file transfer starts."
+    );
+
+    updateControls();
+}
+
+// ============================================================
 // DEVICE SELECTION
 // ============================================================
 
-function invalidateOfflinePairing() {
-    pairGeneration += 1;
-
-    state.offlineReceipt = null;
-
-    setText("offlinePairBtn", "Pair securely");
-
-    offlineStatus(
-        "Verify the receiver's fingerprint independently before pairing."
-    );
-}
-
 function selectPeer(peer, index) {
+    if (networkLocked()) return;
+
     state.selected = index;
 
     if (state.mode === "offline") {
-        invalidateOfflinePairing();
-
         if ($("peerEndpoint")) {
             $("peerEndpoint").value =
                 peer.endpoints[0] || "";
         }
 
+        // Never automatically trust an advertised
+        // device fingerprint.
         if ($("peerFingerprint")) {
             $("peerFingerprint").value = "";
         }
 
-        offlineStatus(
-            "Device discovered. Enter its independently verified fingerprint."
-        );
+        invalidateRecipient();
 
     } else {
-        state.paired = false;
+        state.onlinePaired = false;
 
         setText("pairBtn", "Pair");
     }
 
     renderPeers();
+
     updateEstimate();
 }
 
@@ -546,15 +863,16 @@ function renderPeers() {
 
     const devices = available();
 
-    if (devices.length === 0) {
-        const message = document.createElement("p");
+    if (!devices.length) {
+        const message =
+            document.createElement("p");
 
         message.className = "tiny-note";
 
         message.textContent =
             nativeBridge
-                ? "No receivers discovered. Refresh or enter an IP address manually."
-                : "Use the desktop app to discover nearby devices.";
+                ? "No nearby receivers. Refresh or enter an address manually."
+                : "Desktop application required for real discovery.";
 
         list.append(message);
 
@@ -582,9 +900,7 @@ function renderPeers() {
             </div>
             <div class="device-info">
                 <span class="device-name"></span>
-                <span class="device-meta">
-                    <span class="status-dot"></span>
-                </span>
+                <span class="device-meta"></span>
             </div>
             <span class="radio"></span>
         `;
@@ -593,1338 +909,22 @@ function renderPeers() {
             .textContent = peer.name;
 
         button.querySelector(".device-meta")
-            .append(
-                document.createTextNode(
-                    peer.meta +
-                    (
-                        peer.endpoints?.length
-                            ? " · " + peer.endpoints[0]
-                            : ""
-                    )
-                )
-            );
+            .textContent =
+                peer.meta +
+                (
+                    peer.endpoints?.length
+                        ? " · " + peer.endpoints[0]
+                        : ""
+                );
 
-        button.onclick = () => selectPeer(peer, index);
+        button.onclick = () =>
+            selectPeer(peer, index);
 
         list.append(button);
     });
 
     paintIcons(list);
 }
-
-// ============================================================
-// ONLINE AND OFFLINE MODES
-// ============================================================
-
-function setMode(mode) {
-    state.mode = mode;
-
-    state.selected = mode === "online" ? 0 : -1;
-
-    state.paired = false;
-
-    invalidateOfflinePairing();
-
-    if ($("peerEndpoint")) {
-        $("peerEndpoint").value = "";
-    }
-
-    if ($("peerFingerprint")) {
-        $("peerFingerprint").value = "";
-    }
-
-    $("onlineBtn").classList.toggle(
-        "selected",
-        mode === "online"
-    );
-
-    $("offlineBtn").classList.toggle(
-        "selected",
-        mode === "offline"
-    );
-
-    $("onlineBtn").setAttribute(
-        "aria-pressed",
-        String(mode === "online")
-    );
-
-    $("offlineBtn").setAttribute(
-        "aria-pressed",
-        String(mode === "offline")
-    );
-
-    setHidden("onlineRecipients", mode !== "online");
-    setHidden("offlineRecipients", mode !== "offline");
-
-    setText(
-        "recipientSub",
-        mode === "online"
-            ? "Connect to a remote demo device."
-            : "Discover nearby devices without internet."
-    );
-
-    setText(
-        "devicesTitle",
-        mode === "online"
-            ? "Available peers"
-            : "Nearby devices"
-    );
-
-    setText(
-        "transportLabel",
-        mode === "online"
-            ? "Direct P2P concept"
-            : "Local TCP network"
-    );
-
-    setText(
-        "metricMode",
-        mode === "online" ? "Online" : "Offline"
-    );
-
-    $("metricModeSub").innerHTML =
-        '<span class="status-dot"></span>' +
-        (
-            mode === "online"
-                ? "Internet · Direct P2P concept"
-                : "Local link · No internet"
-        );
-
-    const slider = $("bandwidthSlider");
-
-    slider.min = 100;
-    slider.max = mode === "online" ? 150 : 10000;
-    slider.step = mode === "online" ? 5 : 50;
-    slider.value = speed();
-
-    setText("bandwidthMin", "100 Mbps");
-
-    setText(
-        "bandwidthMax",
-        mode === "online"
-            ? "150 Mbps"
-            : "10,000 Mbps"
-    );
-
-    setText(
-        "bandwidthRangeText",
-        mode === "online"
-            ? "100–150 Mbps"
-            : "100–10,000 Mbps"
-    );
-
-    setText("pairBtn", "Pair");
-
-    buttonLabel(
-        "startBtn",
-        "send",
-        mode === "online"
-            ? "Start demo transfer"
-            : "File transfer not ready"
-    );
-
-    renderPeers();
-    updateEstimate();
-    updatePairControls();
-
-    if (mode === "offline") {
-        loadLocalDevice();
-
-        scanNearbyDevices();
-    }
-}
-
-// ============================================================
-// SECURE OFFLINE PAIRING
-// ============================================================
-
-function updatePairControls() {
-    setDisabled(
-        "offlinePairBtn",
-        !nativeBridge || pairBusy
-    );
-
-    setDisabled("peerEndpoint", pairBusy);
-    setDisabled("peerFingerprint", pairBusy);
-}
-
-async function pairOfflineDevice() {
-    if (pairBusy) return;
-
-    if (!nativeBridge) {
-        toast("Desktop application required.");
-        return;
-    }
-
-    if (state.mode !== "offline") return;
-
-    const endpoint = inputValue("peerEndpoint");
-
-    const fingerprint =
-        inputValue("peerFingerprint").toLowerCase();
-
-    if (!endpoint) {
-        toast("Enter the receiver's IP address and port.");
-
-        $("peerEndpoint")?.focus();
-
-        return;
-    }
-
-    if (!validFingerprint(fingerprint)) {
-        toast("Enter a valid 64-character fingerprint.");
-
-        $("peerFingerprint")?.focus();
-
-        return;
-    }
-
-    const generation = ++pairGeneration;
-
-    pairBusy = true;
-
-    state.offlineReceipt = null;
-
-    updatePairControls();
-
-    setText("offlinePairBtn", "Pairing...");
-
-    offlineStatus(
-        "Authenticating the receiver..."
-    );
-
-    try {
-        const receipt =
-            await nativeBridge.pairOfflineDevice(
-                endpoint,
-                fingerprint
-            );
-
-        if (
-            generation !== pairGeneration ||
-            state.mode !== "offline"
-        ) {
-            return;
-        }
-
-        state.offlineReceipt = receipt;
-
-        setText("offlinePairBtn", "Verified");
-
-        offlineStatus(
-            "Device authenticated successfully. " +
-            "Pairing connection closed; file transfer is not enabled yet."
-        );
-
-        toast("Secure device pairing successful.");
-
-    } catch (error) {
-        if (generation !== pairGeneration) return;
-
-        setText("offlinePairBtn", "Pair securely");
-
-        offlineStatus(
-            "Pairing failed: " + String(error)
-        );
-
-        toast("Could not authenticate the receiver.");
-
-    } finally {
-        pairBusy = false;
-
-        updatePairControls();
-    }
-}
-
-// ============================================================
-// OFFLINE RECEIVER STATUS
-// ============================================================
-
-function updateReceiverControls() {
-    const listening =
-        state.receiver.phase === "listening";
-
-    const busy = receiverBusy;
-
-    setDisabled(
-        "startReceiver",
-        !nativeBridge ||
-        busy ||
-        listening ||
-        !inputValue("receiveInterface")
-    );
-
-    setDisabled(
-        "cancelReceiver",
-        !nativeBridge || busy || !listening
-    );
-
-    setDisabled(
-        "receiveInterface",
-        !nativeBridge || busy || listening
-    );
-
-    setDisabled(
-        "receiverPeerFingerprint",
-        !nativeBridge || busy || listening
-    );
-
-    setDisabled(
-        "copyEndpoint",
-        !listening ||
-        !state.receiver.endpoint
-    );
-
-    document
-        .querySelectorAll(".receive-mode")
-        .forEach(button => {
-            button.disabled = busy || listening;
-        });
-}
-
-function renderReceiverStatus() {
-    const status = state.receiver;
-
-    const messages = {
-        idle: "Receiver is idle.",
-
-        listening: status.advertising
-            ? "Listening and visible to nearby devices."
-            : "Listening. Share your IP address and port manually.",
-
-        paired:
-            "Device authenticated successfully. Connection closed.",
-
-        failed:
-            status.error || "Receiver pairing failed.",
-
-        cancelled: "Receiver stopped."
-    };
-
-    let message =
-        messages[status.phase] || "Unknown receiver state.";
-
-    if (status.warning) {
-        message += " " + status.warning;
-    }
-
-    setText("receiverStatus", message);
-
-    setText(
-        "receiverEndpoint",
-        status.phase === "listening"
-            ? status.endpoint || "—"
-            : "—"
-    );
-
-    updateReceiverControls();
-}
-
-function scheduleReceiverPoll() {
-    clearTimeout(receiverTimer);
-
-    if (state.receiver.phase !== "listening") return;
-
-    receiverTimer = setTimeout(
-        refreshReceiverStatus,
-        800
-    );
-}
-
-async function refreshReceiverStatus() {
-    if (!nativeBridge) return;
-
-    if (receiverBusy) {
-        scheduleReceiverPoll();
-        return;
-    }
-
-    receiverBusy = true;
-
-    try {
-        const previousPhase = state.receiver.phase;
-
-        state.receiver =
-            await nativeBridge.getOfflineReceiverStatus();
-
-        if (
-            state.receiver.phase === "paired" &&
-            previousPhase !== "paired"
-        ) {
-            toast("Sender authenticated successfully.");
-        }
-
-        renderReceiverStatus();
-
-    } catch (error) {
-        setText(
-            "receiverStatus",
-            "Could not retrieve receiver status: " +
-            String(error)
-        );
-
-    } finally {
-        receiverBusy = false;
-
-        updateReceiverControls();
-
-        scheduleReceiverPoll();
-    }
-}
-
-// ============================================================
-// START OFFLINE RECEIVER
-// ============================================================
-
-async function startOfflineReceiver() {
-    if (
-        receiverBusy ||
-        state.receiver.phase === "listening"
-    ) {
-        return;
-    }
-
-    if (!nativeBridge) {
-        toast("Desktop application required.");
-        return;
-    }
-
-    const bindAddress =
-        inputValue("receiveInterface");
-
-    const fingerprint =
-        inputValue("receiverPeerFingerprint")
-            .toLowerCase();
-
-    if (!bindAddress) {
-        toast("Select a local network interface.");
-        return;
-    }
-
-    if (!validFingerprint(fingerprint)) {
-        toast("Enter the sender's valid device fingerprint.");
-
-        $("receiverPeerFingerprint")?.focus();
-
-        return;
-    }
-
-    receiverBusy = true;
-
-    updateReceiverControls();
-
-    setText(
-        "receiverStatus",
-        "Starting secure receiver..."
-    );
-
-    try {
-        state.receiver =
-            await nativeBridge.startOfflineReceiver(
-                bindAddress,
-                fingerprint
-            );
-
-        renderReceiverStatus();
-
-        if (state.receiver.phase === "listening") {
-            toast("Receiver is ready for secure pairing.");
-        }
-
-    } catch (error) {
-        setText(
-            "receiverStatus",
-            "Could not start receiver: " +
-            String(error)
-        );
-
-        toast("Receiver could not start.");
-
-    } finally {
-        receiverBusy = false;
-
-        updateReceiverControls();
-
-        scheduleReceiverPoll();
-    }
-}
-
-// ============================================================
-// CANCEL OFFLINE RECEIVER
-// ============================================================
-
-async function cancelOfflineReceiver() {
-    if (!nativeBridge || receiverBusy) return;
-
-    clearTimeout(receiverTimer);
-
-    receiverBusy = true;
-
-    updateReceiverControls();
-
-    let failure = null;
-
-    try {
-        await nativeBridge.cancelOfflineReceiver();
-
-        state.receiver =
-            await nativeBridge.getOfflineReceiverStatus();
-
-        renderReceiverStatus();
-
-        toast(
-            state.receiver.phase === "listening"
-                ? "Receiver cancellation requested."
-                : "Receiver is no longer listening."
-        );
-
-    } catch (error) {
-        failure = String(error);
-
-    } finally {
-        receiverBusy = false;
-
-        updateReceiverControls();
-
-        scheduleReceiverPoll();
-
-        if (failure) {
-            toast("Could not cancel receiver: " + failure);
-        }
-    }
-}
-
-// ============================================================
-// RECEIVE MODE
-// ============================================================
-
-function setReceiveMode(mode) {
-    if (
-        receiverBusy ||
-        state.receiver.phase === "listening"
-    ) {
-        toast("Stop the receiver before switching modes.");
-        return;
-    }
-
-    state.receiveMode = mode;
-
-    document
-        .querySelectorAll(".receive-mode")
-        .forEach(button => {
-            const selected =
-                button.dataset.receive === mode;
-
-            button.classList.toggle("selected", selected);
-
-            button.setAttribute(
-                "aria-pressed",
-                String(selected)
-            );
-        });
-
-    setHidden(
-        "receiveOnlineControls",
-        mode !== "online"
-    );
-
-    setHidden(
-        "receiveOfflineControls",
-        mode !== "offline"
-    );
-
-    if (mode === "offline") {
-        loadLocalDevice();
-
-        if (nativeBridge) {
-            loadLocalInterfaces();
-
-            refreshReceiverStatus();
-        } else {
-            setText(
-                "receiverStatus",
-                "Open the desktop app to receive offline connections."
-            );
-        }
-    }
-
-    updateReceiverControls();
-}
-
-// ============================================================
-// TRANSFER TIME ESTIMATION
-// ============================================================
-
-function updateEstimate() {
-    const bandwidth = speed();
-    const effectiveSpeed = effective();
-
-    $("metricBandwidth").innerHTML =
-        bandwidth.toLocaleString() + " <em>Mbps</em>";
-
-    setText(
-        "bandwidthValue",
-        bandwidth.toLocaleString()
-    );
-
-    setText(
-        "effectiveLabel",
-        (effectiveSpeed / 8).toFixed(2) + " MB/s"
-    );
-
-    setText(
-        "capacityNote",
-        "At " +
-        state.efficiency +
-        "% efficiency, up to " +
-        humanGB(effectiveSpeed * 900 / 8000) +
-        " in 15 minutes."
-    );
-
-    setText(
-        "efficiencyValue",
-        state.efficiency + "%"
-    );
-
-    if (!state.file) {
-        setText("estimateTime", "Select a file");
-
-        $("estimateTime").className = "";
-
-        setText(
-            "estimateNote",
-            "Based on assumed effective speed"
-        );
-
-    } else {
-        const estimatedSeconds =
-            state.file.gb * 8000 / effectiveSpeed;
-
-        setText(
-            "estimateTime",
-            humanTime(estimatedSeconds)
-        );
-
-        $("estimateTime").className =
-            estimatedSeconds <= 900
-                ? "good"
-                : "warn";
-
-        setText(
-            "estimateNote",
-            estimatedSeconds <= 900
-                ? "Within 15-minute target (model)"
-                : "Exceeds 15-minute target (model)"
-        );
-    }
-
-    $("startBtn").disabled =
-        state.mode === "offline" ||
-        !state.file ||
-        !!(
-            state.transfer &&
-            ["running", "paused"].includes(
-                state.transfer.status
-            )
-        );
-}
-
-// ============================================================
-// FILE SELECTION
-// ============================================================
-
-function selectFile(
-    name,
-    gb,
-    count,
-    sample,
-    native = null
-) {
-    state.file = {
-        name,
-        gb,
-        count,
-        sample,
-        native
-    };
-
-    $("fileRow").hidden = false;
-
-    setText("fileName", name);
-
-    setText(
-        "fileSize",
-        humanGB(gb) +
-        (
-            sample
-                ? " · Sample file"
-                : native
-                    ? " · Native file metadata"
-                    : " · Local metadata only"
-        )
-    );
-
-    $("fileSize").title =
-        native ? native.totalBytes + " bytes" : "";
-
-    $("fileName").title =
-        native
-            ? native.files
-                .map(file => file.displayPath)
-                .join("\n")
-            : "";
-
-    document.querySelectorAll(".chip").forEach(chip => {
-        chip.classList.toggle(
-            "selected",
-            sample && Number(chip.dataset.demo) === gb
-        );
-    });
-
-    updateEstimate();
-}
-
-function clearFile() {
-    state.file = null;
-
-    $("fileName").title = "";
-    $("fileSize").title = "";
-    $("fileInput").value = "";
-    $("fileRow").hidden = true;
-
-    document.querySelectorAll(".chip").forEach(chip => {
-        chip.classList.remove("selected");
-    });
-
-    updateEstimate();
-}
-
-function fileList(files) {
-    if (!files.length) return;
-
-    const selectedFiles = Array.from(files);
-
-    selectFile(
-        selectedFiles.length === 1
-            ? selectedFiles[0].name
-            : selectedFiles.length + " selected files",
-
-        selectedFiles.reduce(
-            (total, file) => total + file.size,
-            0
-        ) / 1e9,
-
-        selectedFiles.length,
-        false
-    );
-
-    toast(
-        "File metadata selected locally; no bytes uploaded."
-    );
-}
-
-// ============================================================
-// NATIVE FILE BRIDGE
-// ============================================================
-
-function displayNativeSelection(selection) {
-    const summary =
-        window.HyperTransferNative
-            .summarizeSelection(selection);
-
-    selectFile(
-        summary.name,
-        summary.gb,
-        summary.count,
-        false,
-        summary
-    );
-}
-
-async function chooseLocalFiles() {
-    if (!nativeBridge) {
-        $("fileInput").click();
-        return;
-    }
-
-    if (selectingNative) return;
-
-    selectingNative = true;
-
-    setDisabled("chooseFiles", true);
-
-    try {
-        const result =
-            await nativeBridge.pick();
-
-        if (result) {
-            displayNativeSelection(result);
-
-            toast(
-                "Native file metadata selected. No bytes transmitted."
-            );
-        }
-
-    } catch (error) {
-        toast(
-            "Could not select files: " +
-            String(error)
-        );
-
-    } finally {
-        selectingNative = false;
-
-        setDisabled("chooseFiles", false);
-    }
-}
-
-async function clearNativeFile() {
-    if (nativeBridge) {
-        try {
-            await nativeBridge.clear();
-
-        } catch (error) {
-            toast(
-                "Could not clear native selection: " +
-                String(error)
-            );
-
-            return false;
-        }
-    }
-
-    clearFile();
-
-    return true;
-}
-
-// ============================================================
-// FILE EVENTS
-// ============================================================
-
-$("chooseFiles").onclick = event => {
-    event.stopPropagation();
-
-    chooseLocalFiles();
-};
-
-$("dropzone").onclick = event => {
-    if (event.target !== $("fileInput")) {
-        chooseLocalFiles();
-    }
-};
-
-$("dropzone").onkeydown = event => {
-    if (
-        event.target === $("dropzone") &&
-        (event.key === "Enter" || event.key === " ")
-    ) {
-        event.preventDefault();
-
-        chooseLocalFiles();
-    }
-};
-
-$("fileInput").onchange = event => {
-    if (!nativeBridge) {
-        fileList(event.target.files);
-    }
-};
-
-$("dropzone").ondragover = event => {
-    event.preventDefault();
-
-    $("dropzone").classList.add("drag-over");
-};
-
-$("dropzone").ondragleave = () => {
-    $("dropzone").classList.remove("drag-over");
-};
-
-$("dropzone").ondrop = event => {
-    event.preventDefault();
-
-    $("dropzone").classList.remove("drag-over");
-
-    if (!nativeBridge) {
-        fileList(event.dataTransfer.files);
-    }
-};
-
-document.querySelectorAll(".chip").forEach(button => {
-    button.onclick = async () => {
-        if (selectingNative) return;
-
-        if (!await clearNativeFile()) return;
-
-        const gb = Number(button.dataset.demo);
-
-        selectFile(
-            gb === 4.8
-                ? "Project archive.zip"
-                : gb === 100
-                    ? "Media collection"
-                    : gb === 500
-                        ? "Production backup"
-                        : "Large dataset",
-            gb,
-            1,
-            true
-        );
-    };
-});
-
-$("clearFile").onclick = () => {
-    if (!selectingNative) {
-        clearNativeFile();
-    }
-};
-
-// ============================================================
-// MODE AND BANDWIDTH EVENTS
-// ============================================================
-
-$("onlineBtn").onclick = () => setMode("online");
-
-$("offlineBtn").onclick = () => setMode("offline");
-
-$("bandwidthSlider").oninput = event => {
-    if (state.mode === "online") {
-        state.onlineSpeed =
-            Number(event.target.value);
-    } else {
-        state.offlineSpeed =
-            Number(event.target.value);
-    }
-
-    updateEstimate();
-};
-
-$("efficiency").oninput = event => {
-    state.efficiency =
-        Number(event.target.value);
-
-    updateEstimate();
-};
-
-// ============================================================
-// ONLINE DEMO PAIRING
-// ============================================================
-
-$("pairBtn").onclick = () => {
-    if (
-        $("pairCode").value.trim().toUpperCase() ===
-        state.receiveCode
-    ) {
-        state.paired = true;
-
-        setText("pairBtn", "Paired");
-
-        toast("Demo pairing successful.");
-
-    } else {
-        toast(
-            "Enter the demo code: " +
-            state.receiveCode
-        );
-    }
-};
-
-$("pairCode").oninput = () => {
-    state.paired = false;
-
-    setText("pairBtn", "Pair");
-};
-
-// ============================================================
-// DISCOVERY AND PAIRING EVENTS
-// ============================================================
-
-$("refreshDevices").onclick = () => {
-    if (state.mode === "offline") {
-        scanNearbyDevices();
-    } else {
-        renderPeers();
-
-        toast("Demo peer list refreshed.");
-    }
-};
-
-bind(
-    "offlinePairBtn",
-    "click",
-    pairOfflineDevice
-);
-
-bind("peerEndpoint", "input", () => {
-    state.selected = -1;
-
-    invalidateOfflinePairing();
-
-    renderPeers();
-});
-
-bind(
-    "peerFingerprint",
-    "input",
-    invalidateOfflinePairing
-);
-
-bind(
-    "startReceiver",
-    "click",
-    startOfflineReceiver
-);
-
-bind(
-    "cancelReceiver",
-    "click",
-    cancelOfflineReceiver
-);
-
-bind(
-    "receiveInterface",
-    "change",
-    updateReceiverControls
-);
-
-bind("copyFingerprint", "click", () => {
-    copyText(
-        state.localDevice?.fingerprint,
-        "Device fingerprint"
-    );
-});
-
-bind("copySenderFingerprint", "click", () => {
-    copyText(
-        state.localDevice?.fingerprint,
-        "Device fingerprint"
-    );
-});
-
-bind("copyEndpoint", "click", () => {
-    if (state.receiver.phase === "listening") {
-        copyText(
-            state.receiver.endpoint,
-            "Receiver address"
-        );
-    }
-});
-
-// ============================================================
-// TRANSFER PROGRESS DISPLAY
-// ============================================================
-
-function renderTransfer() {
-    const transfer = state.transfer;
-
-    if (!transfer) return;
-
-    $("emptyTransfer").hidden = true;
-    $("transferCard").hidden = false;
-
-    setText("activeName", transfer.name);
-
-    setText(
-        "activeMeta",
-        humanGB(transfer.gb) +
-        " · " + transfer.recipient +
-        " · " + transfer.mode
-    );
-
-    setText(
-        "transferStatus",
-        {
-            running: "Simulating",
-            paused: "Paused",
-            complete: "Demo complete",
-            cancelled: "Cancelled"
-        }[transfer.status]
-    );
-
-    $("transferStatus").className =
-        "status-tag " +
-        (
-            transfer.status === "paused"
-                ? "paused"
-                : transfer.status === "cancelled"
-                    ? "cancelled"
-                    : ""
-        );
-
-    setText(
-        "activeSubtitle",
-        transfer.status === "complete"
-            ? "Simulated transfer completed."
-            : "End-to-end transfer simulation."
-    );
-
-    $("progressFill").style.width =
-        transfer.progress * 100 + "%";
-
-    setText(
-        "progressText",
-        Math.round(transfer.progress * 100) + "%"
-    );
-
-    setText(
-        "progressBytes",
-        humanGB(transfer.gb * transfer.progress) +
-        " of " +
-        humanGB(transfer.gb) +
-        " simulated"
-    );
-
-    setText(
-        "elapsedLabel",
-        "Model elapsed: " +
-        humanTime(
-            transfer.estimate * transfer.progress
-        )
-    );
-
-    setText(
-        "transferSpeed",
-        (transfer.eff / 8).toFixed(2) + " MB/s"
-    );
-
-    setText(
-        "eta",
-        transfer.status === "cancelled"
-            ? "—"
-            : humanTime(
-                transfer.estimate *
-                (1 - transfer.progress)
-            )
-    );
-
-    setText(
-        "deadline",
-        transfer.estimate <= 900
-            ? "Within target"
-            : "Over target"
-    );
-
-    $("deadline").className =
-        transfer.estimate <= 900
-            ? "good"
-            : "warn";
-
-    buttonLabel(
-        "pauseBtn",
-        transfer.status === "paused"
-            ? "play"
-            : "pause",
-        transfer.status === "paused"
-            ? "Resume"
-            : "Pause"
-    );
-
-    const active =
-        ["running", "paused"].includes(
-            transfer.status
-        );
-
-    setDisabled("pauseBtn", !active);
-    setDisabled("cancelBtn", !active);
-
-    updateEstimate();
-}
-
-// ============================================================
-// ONLINE TRANSFER SIMULATION
-// ============================================================
-
-$("startBtn").onclick = () => {
-    if (state.mode === "offline") {
-        toast(
-            "Offline file streaming is not implemented yet."
-        );
-
-        return;
-    }
-
-    if (!state.file) return;
-
-    if (!state.paired) {
-        toast("Pair the online demo receiver first.");
-
-        $("pairCode").focus();
-
-        return;
-    }
-
-    const recipient = available()[state.selected];
-
-    if (!recipient) {
-        toast("Select a recipient.");
-        return;
-    }
-
-    state.transfer = {
-        ...state.file,
-        recipient: recipient.name,
-        mode: "Online",
-        eff: effective(),
-        estimate: state.file.gb * 8000 / effective(),
-        progress: 0,
-        status: "running",
-        last: performance.now()
-    };
-
-    renderTransfer();
-
-    toast(
-        "Demo transfer started. No real file bytes transmitted."
-    );
-
-    $("activityArea").scrollIntoView({
-        behavior: "smooth",
-        block: "nearest"
-    });
-};
-
-// ============================================================
-// TRANSFER CONTROLS
-// ============================================================
-
-$("pauseBtn").onclick = () => {
-    const transfer = state.transfer;
-
-    if (!transfer) return;
-
-    if (transfer.status === "running") {
-        transfer.status = "paused";
-
-    } else if (transfer.status === "paused") {
-        transfer.status = "running";
-        transfer.last = performance.now();
-    }
-
-    renderTransfer();
-};
-
-$("cancelBtn").onclick = () => {
-    if (!state.transfer) return;
-
-    state.transfer.status = "cancelled";
-
-    renderTransfer();
-
-    toast("Demo transfer cancelled.");
-};
-
-// ============================================================
-// SIMULATED TRANSFER TIMER
-// ============================================================
-
-setInterval(() => {
-    const transfer = state.transfer;
-
-    if (
-        !transfer ||
-        transfer.status !== "running"
-    ) {
-        return;
-    }
-
-    const now = performance.now();
-    const elapsed = now - transfer.last;
-
-    transfer.last = now;
-
-    transfer.progress = Math.min(
-        1,
-        transfer.progress + elapsed / 17000
-    );
-
-    if (transfer.progress >= 1) {
-        transfer.status = "complete";
-
-        history.unshift({
-            name: transfer.name,
-            recipient: transfer.recipient,
-            mode: transfer.mode,
-            size: humanGB(transfer.gb),
-            status: "Demo complete"
-        });
-
-        renderHistory();
-
-        toast(
-            "Simulation complete. No actual file transfer occurred."
-        );
-    }
-
-    renderTransfer();
-
-}, 120);
-
-// ============================================================
-// TRANSFER HISTORY
-// ============================================================
-
-function renderHistory() {
-    const tbody = $("historyRows");
-
-    tbody.replaceChildren();
-
-    history
-        .slice(0, state.page === "history" ? 100 : 4)
-        .forEach(record => {
-            const row = document.createElement("tr");
-
-            const cells = [
-                record.name,
-                record.recipient,
-                record.mode,
-                record.size,
-                record.status
-            ];
-
-            cells.forEach((value, index) => {
-                const td = document.createElement("td");
-
-                if (index === 0 || index === 4) {
-                    const span =
-                        document.createElement("span");
-
-                    span.className =
-                        index === 0
-                            ? "table-file"
-                            : "table-status";
-
-                    span.innerHTML =
-                        '<i data-icon="' +
-                        (index === 0 ? "file" : "check") +
-                        '"></i>';
-
-                    span.append(
-                        document.createTextNode(value)
-                    );
-
-                    td.append(span);
-
-                } else {
-                    td.textContent = value;
-
-                    if (index === 2) {
-                        td.className = "table-mode";
-                    }
-                }
-
-                row.append(td);
-            });
-
-            tbody.append(row);
-        });
-
-    paintIcons(tbody);
-}
-
-// ============================================================
-// ALL DEVICES PAGE
-// ============================================================
 
 function renderAllDevices() {
     const container = $("allDevices");
@@ -1975,9 +975,1481 @@ function renderAllDevices() {
     paintIcons(container);
 }
 
-$("discoverAll").onclick = () => {
-    scanNearbyDevices();
+// ============================================================
+// TRANSFER MODE
+// ============================================================
+
+function applySendMode(mode, scan = true) {
+    state.mode = mode;
+
+    state.selected =
+        mode === "online" ? 0 : -1;
+
+    state.onlinePaired = false;
+    state.confirmedRecipient = null;
+
+    if ($("peerEndpoint")) {
+        $("peerEndpoint").value = "";
+    }
+
+    if ($("peerFingerprint")) {
+        $("peerFingerprint").value = "";
+    }
+
+    $("onlineBtn").classList.toggle(
+        "selected",
+        mode === "online"
+    );
+
+    $("offlineBtn").classList.toggle(
+        "selected",
+        mode === "offline"
+    );
+
+    $("onlineBtn").setAttribute(
+        "aria-pressed",
+        String(mode === "online")
+    );
+
+    $("offlineBtn").setAttribute(
+        "aria-pressed",
+        String(mode === "offline")
+    );
+
+    setHidden("onlineRecipients", mode !== "online");
+    setHidden("offlineRecipients", mode !== "offline");
+
+    setText(
+        "recipientSub",
+        mode === "online"
+            ? "Connect to a remote demo device."
+            : "Discover and authenticate a nearby receiver."
+    );
+
+    setText(
+        "devicesTitle",
+        mode === "online"
+            ? "Available peers"
+            : "Nearby devices"
+    );
+
+    setText(
+        "transportLabel",
+        mode === "online"
+            ? "Direct P2P concept"
+            : "Encrypted local TCP"
+    );
+
+    setText(
+        "metricMode",
+        mode === "online" ? "Online" : "Offline"
+    );
+
+    setText(
+        "metricModeSub",
+        mode === "online"
+            ? "Internet · Online demo"
+            : "Local link · No internet required"
+    );
+
+    const slider = $("bandwidthSlider");
+
+    slider.min = 100;
+    slider.max = mode === "online" ? 150 : 10000;
+    slider.step = mode === "online" ? 5 : 50;
+    slider.value = speed();
+
+    setText("bandwidthMin", "100 Mbps");
+
+    setText(
+        "bandwidthMax",
+        mode === "online"
+            ? "150 Mbps"
+            : "10,000 Mbps"
+    );
+
+    setText(
+        "bandwidthRangeText",
+        mode === "online"
+            ? "100–150 Mbps"
+            : "100–10,000 Mbps"
+    );
+
+    setText("pairBtn", "Pair");
+
+    setText(
+        "offlinePairBtn",
+        "Confirm details"
+    );
+
+    setText(
+        "offlinePairStatus",
+        "Enter and verify the receiver's details."
+    );
+
+    buttonLabel(
+        "startBtn",
+        "send",
+        mode === "online"
+            ? "Start demo transfer"
+            : "Start file transfer"
+    );
+
+    renderPeers();
+
+    updateEstimate();
+
+    if (mode === "offline" && scan) {
+        loadLocalDevice();
+        scanNearbyDevices();
+    }
+}
+
+function setMode(mode) {
+    if (!networkLocked()) {
+        applySendMode(mode);
+    }
+}
+
+// ============================================================
+// RECEIVE MODE
+// ============================================================
+
+function applyReceiveMode(mode) {
+    state.receiveMode = mode;
+
+    document
+        .querySelectorAll(".receive-mode")
+        .forEach(button => {
+            const selected =
+                button.dataset.receive === mode;
+
+            button.classList.toggle(
+                "selected",
+                selected
+            );
+
+            button.setAttribute(
+                "aria-pressed",
+                String(selected)
+            );
+        });
+
+    setHidden(
+        "receiveOnlineControls",
+        mode !== "online"
+    );
+
+    setHidden(
+        "receiveOfflineControls",
+        mode !== "offline"
+    );
+}
+
+function setReceiveMode(mode) {
+    if (networkLocked()) return;
+
+    applyReceiveMode(mode);
+
+    if (mode === "offline") {
+        loadLocalDevice();
+        loadLocalInterfaces();
+        renderDestination();
+    }
+
+    renderReceiver();
+    updateControls();
+}
+
+// ============================================================
+// TRANSFER TIME ESTIMATOR
+// ============================================================
+
+function updateEstimate() {
+    const bandwidth = speed();
+    const effectiveSpeed = effective();
+
+    $("metricBandwidth").innerHTML =
+        bandwidth.toLocaleString() +
+        " <em>Mbps</em>";
+
+    setText(
+        "bandwidthValue",
+        bandwidth.toLocaleString()
+    );
+
+    setText(
+        "effectiveLabel",
+        formatSpeed(effectiveSpeed / 8)
+    );
+
+    setText(
+        "capacityNote",
+        "At " +
+        state.efficiency +
+        "% efficiency, up to " +
+        humanGB(effectiveSpeed * 900 / 8000) +
+        " in 15 minutes."
+    );
+
+    setText(
+        "efficiencyValue",
+        state.efficiency + "%"
+    );
+
+    if (!state.file) {
+        setText("estimateTime", "Select a file");
+        $("estimateTime").className = "";
+
+        setText(
+            "estimateNote",
+            "Based on assumed effective speed"
+        );
+
+    } else {
+        const estimate =
+            state.file.gb * 8000 / effectiveSpeed;
+
+        setText(
+            "estimateTime",
+            humanTime(estimate)
+        );
+
+        $("estimateTime").className =
+            estimate <= 900
+                ? "good"
+                : "warn";
+
+        setText(
+            "estimateNote",
+            estimate <= 900
+                ? "Within 15-minute target (model)"
+                : "Exceeds 15-minute target (model)"
+        );
+    }
+
+    updateControls();
+}
+
+// ============================================================
+// FILE SELECTION
+// ============================================================
+
+function selectFile(
+    name,
+    gb,
+    count,
+    sample,
+    native = null
+) {
+    state.file = {
+        name,
+        gb,
+        count,
+        sample,
+        native
+    };
+
+    setHidden("fileRow", false);
+
+    setText("fileName", name);
+
+    setText(
+        "fileSize",
+        humanGB(gb) +
+        (
+            sample
+                ? " · Sample file"
+                : native
+                    ? " · Native file selection"
+                    : " · Browser metadata"
+        )
+    );
+
+    $("fileSize").title =
+        native
+            ? native.totalBytes + " bytes"
+            : "";
+
+    $("fileName").title =
+        native
+            ? native.files
+                .map(file => file.displayPath)
+                .join("\n")
+            : "";
+
+    document.querySelectorAll(".chip").forEach(chip => {
+        chip.classList.toggle(
+            "selected",
+            sample && Number(chip.dataset.demo) === gb
+        );
+    });
+
+    updateEstimate();
+}
+
+function clearFile() {
+    state.file = null;
+
+    $("fileInput").value = "";
+    $("fileName").title = "";
+    $("fileSize").title = "";
+
+    setHidden("fileRow", true);
+
+    document.querySelectorAll(".chip").forEach(chip => {
+        chip.classList.remove("selected");
+    });
+
+    updateEstimate();
+}
+
+function fileList(files) {
+    if (!files.length || networkLocked()) return;
+
+    const selected = Array.from(files);
+
+    selectFile(
+        selected.length === 1
+            ? selected[0].name
+            : selected.length + " selected files",
+
+        selected.reduce(
+            (sum, file) => sum + file.size,
+            0
+        ) / 1e9,
+
+        selected.length,
+        false
+    );
+
+    toast("Browser file metadata selected; native app required for transfer.");
+}
+
+// ============================================================
+// RUST NATIVE FILE SELECTION
+// ============================================================
+
+function displayNativeSelection(selection) {
+    const summary =
+        window.HyperTransferNative
+            .summarizeSelection(selection);
+
+    selectFile(
+        summary.name,
+        summary.gb,
+        summary.count,
+        false,
+        summary
+    );
+}
+
+async function chooseLocalFiles() {
+    if (networkLocked() || selectingNative) return;
+
+    if (!nativeBridge) {
+        $("fileInput").click();
+        return;
+    }
+
+    selectingNative = true;
+
+    updateControls();
+
+    try {
+        const selected =
+            await nativeBridge.pick();
+
+        if (selected) {
+            displayNativeSelection(selected);
+
+            toast("Native files selected.");
+        }
+
+    } catch (error) {
+        toast(
+            "Could not select files: " +
+            String(error)
+        );
+
+    } finally {
+        selectingNative = false;
+
+        updateControls();
+    }
+}
+
+async function clearNativeFile() {
+    if (networkLocked() || selectingNative) {
+        return false;
+    }
+
+    selectingNative = true;
+
+    updateControls();
+
+    try {
+        if (nativeBridge) {
+            await nativeBridge.clear();
+        }
+
+        clearFile();
+
+        return true;
+
+    } catch (error) {
+        toast(
+            "Could not clear files: " +
+            String(error)
+        );
+
+        return false;
+
+    } finally {
+        selectingNative = false;
+
+        updateControls();
+    }
+}
+
+// ============================================================
+// REAL TRANSFER STATUS FORMATTING
+// ============================================================
+
+const phaseLabels = {
+    waiting: "Waiting for sender",
+    connecting: "Connecting",
+    authenticating: "Authenticating",
+    negotiating: "Negotiating",
+    transferring: "Transferring",
+    verifying: "Verifying",
+    completed: "Completed",
+    cancelled: "Cancelled",
+    failed: "Failed"
 };
+
+function transferPhase(status) {
+    if (
+        status.running &&
+        status.progress?.cancelRequested
+    ) {
+        return "Cancelling";
+    }
+
+    return phaseLabels[
+        status.progress?.phase
+    ] || "Ready";
+}
+
+function targetLabel(progress) {
+    if (progress.phase === "completed") {
+        return progress.targetMet
+            ? "Within target"
+            : "Over target";
+    }
+
+    if (
+        progress.phase === "cancelled" ||
+        progress.phase === "failed"
+    ) {
+        return "Not completed";
+    }
+
+    if (progress.targetExceeded) {
+        return "Over target";
+    }
+
+    if (progress.estimatedWithinTarget === true) {
+        return "Within target (est.)";
+    }
+
+    if (progress.estimatedWithinTarget === false) {
+        return "Over target (est.)";
+    }
+
+    return "Estimating";
+}
+
+function setTarget(id, progress) {
+    const element = $(id);
+
+    if (!element) return;
+
+    element.textContent =
+        targetLabel(progress);
+
+    element.className =
+        progress.targetExceeded ||
+        progress.targetMet === false ||
+        progress.estimatedWithinTarget === false
+            ? "warn"
+            : progress.targetMet === true ||
+              progress.estimatedWithinTarget === true
+                ? "good"
+                : "";
+}
+
+function progressName(status) {
+    const progress = status.progress;
+
+    return liveLabels.get(status.jobId) ||
+        (
+            progress.totalFiles
+                ? progress.totalFiles + " file(s)"
+                : progress.direction === "receive"
+                    ? "Incoming transfer"
+                    : "Outgoing transfer"
+        );
+}
+
+// ============================================================
+// RENDER ACTUAL TRANSFER PROGRESS
+// ============================================================
+
+function renderLiveTransfer() {
+    const status = state.live;
+
+    if (!status?.progress) return;
+
+    const progress = status.progress;
+
+    const percent =
+        percentage(progress.percentage);
+
+    const direction =
+        progress.direction === "receive"
+            ? "Receiving"
+            : "Sending";
+
+    setHidden("emptyTransfer", true);
+    setHidden("transferCard", false);
+
+    setText(
+        "activeName",
+        progress.currentFile ||
+        progressName(status)
+    );
+
+    setText(
+        "activeMeta",
+        direction +
+        " · Offline · " +
+        (status.peerEndpoint || "Local network")
+    );
+
+    setText(
+        "transferStatus",
+        state.statusReady
+            ? transferPhase(status)
+            : "Status unavailable"
+    );
+
+    $("transferStatus").className =
+        "status-tag " +
+        (
+            ["failed", "cancelled"].includes(
+                progress.phase
+            )
+                ? "cancelled"
+                : progress.cancelRequested && status.running
+                    ? "paused"
+                    : ""
+        );
+
+    setText(
+        "activeSubtitle",
+        progress.error ||
+        (
+            progress.phase === "completed"
+                ? "All required transfer acknowledgements completed."
+                : "Authenticated offline file transfer."
+        )
+    );
+
+    $("progressFill").style.width =
+        percent + "%";
+
+    setText(
+        "progressText",
+        percent.toFixed(1) + "%"
+    );
+
+    setText(
+        "progressBytes",
+        humanBytes(progress.transferredBytes) +
+        " of " +
+        humanBytes(progress.totalBytes)
+    );
+
+    $("progressBytes").title =
+        progress.transferredBytes + " / " +
+        progress.totalBytes + " bytes";
+
+    setText(
+        "elapsedLabel",
+        "Elapsed: " +
+        humanTime(progress.elapsedSeconds)
+    );
+
+    setText(
+        "transferSpeed",
+        formatSpeed(progress.mbPerSecond)
+    );
+
+    setText(
+        "eta",
+        humanTime(progress.etaSeconds)
+    );
+
+    setTarget(
+        "deadline",
+        progress
+    );
+
+    setText(
+        "transferHint",
+        "Measured payload speed · Pause/resume pending"
+    );
+
+    buttonLabel(
+        "pauseBtn",
+        "pause",
+        "Pause"
+    );
+
+    if ($("pauseBtn")) {
+        $("pauseBtn").title =
+            "Pause and resume will be implemented in Module 06.";
+    }
+
+    setDisabled("pauseBtn", true);
+
+    setDisabled(
+        "cancelBtn",
+        !status.running ||
+        operationBusy ||
+        progress.cancelRequested
+    );
+}
+
+// ============================================================
+// RENDER RECEIVER PROGRESS
+// ============================================================
+
+function renderReceiver() {
+    const status = state.live;
+
+    const progress = status?.progress;
+
+    const receiving =
+        progress?.direction === "receive";
+
+    setText(
+        "receiverEndpoint",
+        receiving && status.running
+            ? status.listenerEndpoint || "—"
+            : "—"
+    );
+
+    let message = "Receiver is idle.";
+
+    if (!nativeBridge) {
+        message =
+            "Open the desktop app to receive actual files.";
+
+    } else if (receiving) {
+        if (progress.phase === "waiting" && status.running) {
+            message = status.advertising
+                ? "Waiting for the approved sender."
+                : "Receiver listening. Share your address manually.";
+
+        } else if (progress.phase === "completed") {
+            message =
+                "Files received and verified successfully.";
+
+        } else {
+            message =
+                progress.error ||
+                transferPhase(status);
+        }
+
+        if (status.warning) {
+            message += " " + status.warning;
+        }
+
+        if (progress.cancelRequested && status.running) {
+            message = "Cancellation requested. Waiting for cleanup.";
+        }
+    }
+
+    if (!state.statusReady && nativeBridge) {
+        message += " Live status is temporarily unavailable.";
+    }
+
+    setText(
+        "receiverStatus",
+        message
+    );
+
+    setHidden(
+        "receiveLiveProgress",
+        !receiving
+    );
+
+    if (receiving) {
+        const percent =
+            percentage(progress.percentage);
+
+        setText(
+            "receiveProgressName",
+            progress.currentFile ||
+            progressName(status)
+        );
+
+        setText(
+            "receiveProgressText",
+            percent.toFixed(1) + "%"
+        );
+
+        if ($("receiveProgressFill")) {
+            $("receiveProgressFill").style.width =
+                percent + "%";
+        }
+
+        setText(
+            "receiveProgressBytes",
+            humanBytes(progress.transferredBytes) +
+            " of " +
+            humanBytes(progress.totalBytes)
+        );
+
+        setText(
+            "receiveProgressSpeed",
+            formatSpeed(progress.mbPerSecond)
+        );
+
+        setText(
+            "receiveProgressEta",
+            humanTime(progress.etaSeconds)
+        );
+
+        setText(
+            "receiveProgressElapsed",
+            humanTime(progress.elapsedSeconds)
+        );
+
+        setTarget(
+            "receiveProgressTarget",
+            progress
+        );
+    }
+
+    updateControls();
+}
+
+// ============================================================
+// PROCESS ACTUAL BACKEND STATUS
+// ============================================================
+
+function applyLiveStatus(status, label = null) {
+    if (
+        !status ||
+        typeof status.running !== "boolean"
+    ) {
+        throw new Error("Invalid native transfer status");
+    }
+
+    const previousId =
+        state.live?.jobId;
+
+    const newJob = Boolean(
+        status.jobId &&
+        status.jobId !== previousId
+    );
+
+    if (status.jobId && label) {
+        liveLabels.set(
+            status.jobId,
+            label
+        );
+    }
+
+    state.live = status;
+    state.statusReady = true;
+
+    const progress = status.progress;
+
+    if (progress) {
+        if (newJob || status.running) {
+            state.activityKind = "live";
+        }
+
+        if (newJob && status.running) {
+            if (progress.direction === "receive") {
+                applyReceiveMode("offline");
+
+            } else if (state.mode !== "offline") {
+                applySendMode("offline", false);
+            }
+        }
+
+        // Record completed jobs once per application session.
+        if (
+            status.jobId &&
+            !status.running &&
+            ["completed", "failed", "cancelled"]
+                .includes(progress.phase) &&
+            !completedJobs.has(status.jobId)
+        ) {
+            completedJobs.add(status.jobId);
+
+            if (progress.phase === "completed") {
+                history.unshift({
+                    name: progressName(status),
+
+                    recipient:
+                        status.peerEndpoint ||
+                        "Local network",
+
+                    mode:
+                        progress.direction === "receive"
+                            ? "Offline received"
+                            : "Offline sent",
+
+                    size:
+                        humanBytes(progress.totalBytes),
+
+                    status: "Verified"
+                });
+
+                toast("File transfer completed and verified.");
+
+            } else if (progress.phase === "cancelled") {
+                toast("Transfer cancelled.");
+
+            } else {
+                toast(
+                    progress.error ||
+                    "Transfer failed."
+                );
+            }
+
+            renderHistory();
+        }
+    }
+
+    renderActivity();
+    renderReceiver();
+    updateControls();
+}
+
+// ============================================================
+// POLL REAL TRANSFER PROGRESS
+// ============================================================
+
+function schedulePoll(delay = null) {
+    if (!nativeBridge) return;
+
+    clearTimeout(pollTimer);
+
+    const interval =
+        delay ??
+        (liveRunning() ? 250 : 1000);
+
+    pollTimer = setTimeout(
+        pollTransferStatus,
+        interval
+    );
+}
+
+async function pollTransferStatus() {
+    if (!nativeBridge) return;
+
+    if (pollBusy || operationBusy) {
+        schedulePoll(250);
+        return;
+    }
+
+    pollBusy = true;
+
+    const generation =
+        pollGeneration;
+
+    try {
+        const status =
+            await nativeBridge.getTransferStatus();
+
+        // Ignore results from polling requests that began
+        // before a newer start or cancellation operation.
+        if (
+            generation === pollGeneration &&
+            !operationBusy
+        ) {
+            applyLiveStatus(status);
+        }
+
+    } catch (error) {
+        if (generation === pollGeneration) {
+            const previouslyReady =
+                state.statusReady;
+
+            state.statusReady = false;
+
+            if (previouslyReady) {
+                toast(
+                    "Transfer status temporarily unavailable."
+                );
+            }
+
+            renderActivity();
+            renderReceiver();
+        }
+
+    } finally {
+        pollBusy = false;
+
+        schedulePoll();
+    }
+}
+
+// ============================================================
+// START BACKGROUND NATIVE OPERATION
+// ============================================================
+
+async function startNativeOperation(
+    action,
+    label = null
+) {
+    if (
+        !nativeAvailable() ||
+        networkLocked()
+    ) {
+        toast("Another operation is active or the native engine is unavailable.");
+        return;
+    }
+
+    operationBusy = true;
+
+    pollGeneration += 1;
+
+    updateControls();
+
+    try {
+        const status = await action();
+
+        applyLiveStatus(
+            status,
+            label
+        );
+
+    } catch (error) {
+        state.statusReady = false;
+
+        toast(
+            "Could not start transfer: " +
+            String(error)
+        );
+
+    } finally {
+        operationBusy = false;
+
+        updateControls();
+
+        schedulePoll(0);
+    }
+}
+
+// ============================================================
+// START REAL FILE SENDER
+// ============================================================
+
+async function startFileSender() {
+    if (
+        !nativeAvailable() ||
+        networkLocked()
+    ) {
+        return;
+    }
+
+    if (
+        selectingNative ||
+        !state.file?.native ||
+        state.file?.sample
+    ) {
+        toast("Select an actual file using the native picker.");
+        return;
+    }
+
+    const recipient =
+        state.confirmedRecipient;
+
+    if (
+        !recipient ||
+        recipient.endpoint !==
+            inputValue("peerEndpoint") ||
+        recipient.fingerprint !==
+            inputValue("peerFingerprint").toLowerCase()
+    ) {
+        toast("Confirm the receiver's address and fingerprint.");
+        return;
+    }
+
+    const label = state.file.name;
+
+    setText(
+        "offlinePairStatus",
+        "The transfer engine will authenticate the receiver."
+    );
+
+    await startNativeOperation(
+        () => nativeBridge.startFileSender(
+            recipient.endpoint,
+            recipient.fingerprint
+        ),
+
+        label
+    );
+}
+
+// ============================================================
+// START REAL FILE RECEIVER
+// ============================================================
+
+async function startFileReceiver() {
+    if (
+        !nativeAvailable() ||
+        networkLocked() ||
+        destinationBusy ||
+        interfacesBusy
+    ) {
+        return;
+    }
+
+    if (!state.destination) {
+        toast("Choose a destination folder first.");
+        return;
+    }
+
+    const bindAddress =
+        inputValue("receiveInterface");
+
+    const fingerprint =
+        inputValue("receiverPeerFingerprint")
+            .toLowerCase();
+
+    if (!bindAddress) {
+        toast("Select a local network interface.");
+        return;
+    }
+
+    if (!validFingerprint(fingerprint)) {
+        toast("Enter the sender's verified fingerprint.");
+        return;
+    }
+
+    setText(
+        "receiverStatus",
+        "Starting secure file receiver..."
+    );
+
+    await startNativeOperation(
+        () => nativeBridge.startFileReceiver(
+            bindAddress,
+            fingerprint
+        )
+    );
+}
+
+// ============================================================
+// CANCEL ACTUAL TRANSFER
+// ============================================================
+
+async function cancelLiveTransfer() {
+    const status = state.live;
+
+    if (
+        !nativeBridge ||
+        operationBusy ||
+        !status?.running ||
+        !status.jobId ||
+        status.progress?.cancelRequested
+    ) {
+        return;
+    }
+
+    operationBusy = true;
+
+    pollGeneration += 1;
+
+    updateControls();
+
+    try {
+        const result =
+            await nativeBridge.cancelTransfer(
+                status.jobId
+            );
+
+        applyLiveStatus(result);
+
+        toast("Cancellation requested.");
+
+    } catch (error) {
+        toast(
+            "Could not cancel transfer: " +
+            String(error)
+        );
+
+    } finally {
+        operationBusy = false;
+
+        updateControls();
+
+        schedulePoll(0);
+    }
+}
+
+// ============================================================
+// ONLINE DEMO PROGRESS
+// ============================================================
+
+function renderDemoTransfer() {
+    const transfer = state.demo;
+
+    if (!transfer) return;
+
+    setHidden("emptyTransfer", true);
+    setHidden("transferCard", false);
+
+    setText(
+        "activeName",
+        transfer.name
+    );
+
+    setText(
+        "activeMeta",
+        humanGB(transfer.gb) +
+        " · " +
+        transfer.recipient +
+        " · Online demo"
+    );
+
+    setText(
+        "transferStatus",
+        {
+            running: "Simulating",
+            paused: "Paused",
+            complete: "Demo complete",
+            cancelled: "Cancelled"
+        }[transfer.status]
+    );
+
+    $("transferStatus").className =
+        "status-tag " +
+        (
+            transfer.status === "paused"
+                ? "paused"
+                : transfer.status === "cancelled"
+                    ? "cancelled"
+                    : ""
+        );
+
+    setText(
+        "activeSubtitle",
+        "Online simulation — no real file bytes transferred."
+    );
+
+    $("progressFill").style.width =
+        transfer.progress * 100 + "%";
+
+    setText(
+        "progressText",
+        Math.round(
+            transfer.progress * 100
+        ) + "%"
+    );
+
+    setText(
+        "progressBytes",
+        humanGB(
+            transfer.gb * transfer.progress
+        ) +
+        " of " +
+        humanGB(transfer.gb) +
+        " simulated"
+    );
+
+    setText(
+        "elapsedLabel",
+        "Model elapsed: " +
+        humanTime(
+            transfer.estimate *
+            transfer.progress
+        )
+    );
+
+    setText(
+        "transferSpeed",
+        formatSpeed(transfer.eff / 8)
+    );
+
+    setText(
+        "eta",
+        transfer.status === "cancelled"
+            ? "—"
+            : humanTime(
+                transfer.estimate *
+                (1 - transfer.progress)
+            )
+    );
+
+    setText(
+        "deadline",
+        transfer.estimate <= 900
+            ? "Within target (model)"
+            : "Over target (model)"
+    );
+
+    $("deadline").className =
+        transfer.estimate <= 900
+            ? "good"
+            : "warn";
+
+    buttonLabel(
+        "pauseBtn",
+        transfer.status === "paused"
+            ? "play"
+            : "pause",
+
+        transfer.status === "paused"
+            ? "Resume"
+            : "Pause"
+    );
+
+    if ($("pauseBtn")) {
+        $("pauseBtn").title = "Demo control";
+    }
+
+    setText(
+        "transferHint",
+        "Accelerated demonstration only"
+    );
+
+    const active =
+        ["running", "paused"].includes(
+            transfer.status
+        );
+
+    setDisabled("pauseBtn", !active);
+    setDisabled("cancelBtn", !active);
+}
+
+// ============================================================
+// SHARED ACTIVE TRANSFER PANEL
+// ============================================================
+
+function renderActivity() {
+    if (
+        state.activityKind === "live" &&
+        state.live?.progress
+    ) {
+        renderLiveTransfer();
+
+    } else if (
+        state.activityKind === "demo" &&
+        state.demo
+    ) {
+        renderDemoTransfer();
+
+    } else {
+        setHidden("emptyTransfer", false);
+        setHidden("transferCard", true);
+
+        setText("transferStatus", "Ready");
+    }
+
+    updateControls();
+}
+
+// ============================================================
+// START ONLINE DEMONSTRATION
+// ============================================================
+
+function startDemoTransfer() {
+    if (
+        networkLocked() ||
+        !state.file ||
+        (nativeBridge && !state.statusReady)
+    ) {
+        return;
+    }
+
+    if (!state.onlinePaired) {
+        toast("Pair the online demo receiver first.");
+
+        $("pairCode").focus();
+
+        return;
+    }
+
+    const recipient =
+        available()[state.selected];
+
+    if (!recipient) {
+        toast("Select a recipient.");
+        return;
+    }
+
+    state.demo = {
+        ...state.file,
+
+        recipient: recipient.name,
+
+        eff: effective(),
+
+        estimate:
+            state.file.gb * 8000 /
+            effective(),
+
+        progress: 0,
+
+        status: "running",
+
+        last: performance.now()
+    };
+
+    state.activityKind = "demo";
+
+    renderActivity();
+
+    toast("Online demonstration started.");
+
+    $("activityArea").scrollIntoView({
+        behavior: "smooth",
+        block: "nearest"
+    });
+}
+
+// ============================================================
+// ONLINE DEMONSTRATION TIMER
+// ============================================================
+
+setInterval(() => {
+    const transfer = state.demo;
+
+    if (
+        !transfer ||
+        transfer.status !== "running"
+    ) {
+        return;
+    }
+
+    const now = performance.now();
+
+    const elapsed =
+        now - transfer.last;
+
+    transfer.last = now;
+
+    transfer.progress = Math.min(
+        1,
+        transfer.progress +
+        elapsed / 17000
+    );
+
+    if (transfer.progress >= 1) {
+        transfer.status = "complete";
+
+        history.unshift({
+            name: transfer.name,
+
+            recipient: transfer.recipient,
+
+            mode: "Online demo",
+
+            size: humanGB(transfer.gb),
+
+            status: "Demo complete"
+        });
+
+        renderHistory();
+
+        toast(
+            "Demo complete. No actual online transfer occurred."
+        );
+    }
+
+    if (state.activityKind === "demo") {
+        renderActivity();
+    }
+
+}, 120);
+
+// ============================================================
+// TRANSFER HISTORY
+// ============================================================
+
+function renderHistory() {
+    const tbody = $("historyRows");
+
+    tbody.replaceChildren();
+
+    history
+        .slice(
+            0,
+            state.page === "history" ? 100 : 4
+        )
+        .forEach(record => {
+            const row =
+                document.createElement("tr");
+
+            const cells = [
+                record.name,
+                record.recipient,
+                record.mode,
+                record.size,
+                record.status
+            ];
+
+            cells.forEach((value, index) => {
+                const td =
+                    document.createElement("td");
+
+                if (index === 0 || index === 4) {
+                    const span =
+                        document.createElement("span");
+
+                    span.className =
+                        index === 0
+                            ? "table-file"
+                            : "table-status";
+
+                    span.innerHTML =
+                        '<i data-icon="' +
+                        (index === 0 ? "file" : "check") +
+                        '"></i>';
+
+                    span.append(
+                        document.createTextNode(value)
+                    );
+
+                    td.append(span);
+
+                } else {
+                    td.textContent = value;
+
+                    if (index === 2) {
+                        td.className = "table-mode";
+                    }
+                }
+
+                row.append(td);
+            });
+
+            tbody.append(row);
+        });
+
+    paintIcons(tbody);
+}
 
 // ============================================================
 // APPLICATION NAVIGATION
@@ -1999,25 +2471,25 @@ const pages = {
     receive: [
         "Receive files",
         "Receive files",
-        "Authenticate another HyperTransfer device."
+        "Choose where to save incoming files."
     ],
 
     devices: [
         "Devices",
         "Devices",
-        "Discover nearby devices and explore online demo peers."
+        "Discover nearby HyperTransfer devices."
     ],
 
     history: [
         "Transfer history",
         "Transfer history",
-        "Review your completed demo activity."
+        "Review verified offline transfers and demo activity."
     ],
 
     settings: [
         "Settings",
         "Settings",
-        "Customize the performance model."
+        "Customize the connection performance model."
     ]
 };
 
@@ -2026,32 +2498,42 @@ function go(page) {
 
     state.page = page;
 
-    const [crumb, title, description] = pages[page];
+    const [crumb, title, description] =
+        pages[page];
 
     setText("crumb", crumb);
 
-    document.querySelector("#heading h1").innerHTML =
-        title +
-        '<span class="heading-period">.</span>';
+    document
+        .querySelector("#heading h1")
+        .innerHTML =
+            title +
+            '<span class="heading-period">.</span>';
 
-    document.querySelector("#heading p")
+    document
+        .querySelector("#heading p")
         .textContent = description;
 
-    setHidden(
-        "receiveShortcut",
-        page !== "overview"
-    );
+    setHidden("receiveShortcut", page !== "overview");
 
     document.querySelectorAll(".nav").forEach(button => {
         const active =
             button.dataset.page === page;
 
-        button.classList.toggle("active", active);
+        button.classList.toggle(
+            "active",
+            active
+        );
 
         if (active) {
-            button.setAttribute("aria-current", "page");
+            button.setAttribute(
+                "aria-current",
+                "page"
+            );
+
         } else {
-            button.removeAttribute("aria-current");
+            button.removeAttribute(
+                "aria-current"
+            );
         }
     });
 
@@ -2077,22 +2559,24 @@ function go(page) {
     setHidden("settingsArea", page !== "settings");
     setHidden("viewHistory", page === "history");
 
-    renderHistory();
-
     if (page === "devices") {
         renderAllDevices();
     }
 
-    if (
-        page === "receive" &&
-        state.receiveMode === "offline"
-    ) {
-        loadLocalDevice();
+    if (page === "receive") {
+        renderDestination();
+        renderReceiver();
 
-        if (state.receiver.phase !== "listening") {
+        if (
+            state.receiveMode === "offline" &&
+            !networkLocked()
+        ) {
+            loadLocalDevice();
             loadLocalInterfaces();
         }
     }
+
+    renderHistory();
 
     window.scrollTo({
         top: 0,
@@ -2100,8 +2584,328 @@ function go(page) {
     });
 }
 
+// ============================================================
+// FILE SELECTION EVENTS
+// ============================================================
+
+$("chooseFiles").onclick = event => {
+    event.stopPropagation();
+
+    chooseLocalFiles();
+};
+
+$("dropzone").onclick = event => {
+    if (
+        event.target !== $("fileInput") &&
+        !networkLocked()
+    ) {
+        chooseLocalFiles();
+    }
+};
+
+$("dropzone").onkeydown = event => {
+    if (
+        event.target === $("dropzone") &&
+        (event.key === "Enter" ||
+         event.key === " ")
+    ) {
+        event.preventDefault();
+
+        chooseLocalFiles();
+    }
+};
+
+$("fileInput").onchange = event => {
+    if (!nativeBridge) {
+        fileList(event.target.files);
+    }
+};
+
+$("dropzone").ondragover = event => {
+    event.preventDefault();
+
+    if (!networkLocked()) {
+        $("dropzone").classList.add(
+            "drag-over"
+        );
+    }
+};
+
+$("dropzone").ondragleave = () => {
+    $("dropzone").classList.remove(
+        "drag-over"
+    );
+};
+
+$("dropzone").ondrop = event => {
+    event.preventDefault();
+
+    $("dropzone").classList.remove(
+        "drag-over"
+    );
+
+    if (
+        !nativeBridge &&
+        !networkLocked()
+    ) {
+        fileList(event.dataTransfer.files);
+    }
+};
+
+document.querySelectorAll(".chip").forEach(button => {
+    button.onclick = async () => {
+        if (networkLocked()) return;
+
+        if (!await clearNativeFile()) return;
+
+        const gb = Number(button.dataset.demo);
+
+        selectFile(
+            gb === 4.8
+                ? "Project archive.zip"
+                : gb === 100
+                    ? "Media collection"
+                    : gb === 500
+                        ? "Production backup"
+                        : "Large dataset",
+
+            gb,
+            1,
+            true
+        );
+    };
+});
+
+$("clearFile").onclick =
+    () => clearNativeFile();
+
+// ============================================================
+// MODE AND BANDWIDTH EVENTS
+// ============================================================
+
+$("onlineBtn").onclick =
+    () => setMode("online");
+
+$("offlineBtn").onclick =
+    () => setMode("offline");
+
+$("bandwidthSlider").oninput = event => {
+    if (state.mode === "online") {
+        state.onlineSpeed =
+            Number(event.target.value);
+
+    } else {
+        state.offlineSpeed =
+            Number(event.target.value);
+    }
+
+    updateEstimate();
+};
+
+$("efficiency").oninput = event => {
+    state.efficiency =
+        Number(event.target.value);
+
+    updateEstimate();
+};
+
+// ============================================================
+// ONLINE DEMO PAIRING EVENTS
+// ============================================================
+
+$("pairBtn").onclick = () => {
+    if (networkLocked()) return;
+
+    if (
+        inputValue("pairCode").toUpperCase() ===
+        state.receiveCode
+    ) {
+        state.onlinePaired = true;
+
+        setText("pairBtn", "Paired");
+
+        toast("Demo pairing successful.");
+
+    } else {
+        toast(
+            "Enter the demo receiver code: " +
+            state.receiveCode
+        );
+    }
+};
+
+$("pairCode").oninput = () => {
+    state.onlinePaired = false;
+
+    setText("pairBtn", "Pair");
+};
+
+// ============================================================
+// DISCOVERY EVENTS
+// ============================================================
+
+$("refreshDevices").onclick = () => {
+    if (state.mode === "offline") {
+        scanNearbyDevices();
+
+    } else {
+        renderPeers();
+
+        toast("Demo peer list refreshed.");
+    }
+};
+
+$("discoverAll").onclick =
+    () => scanNearbyDevices();
+
+// ============================================================
+// OFFLINE TRANSFER EVENTS
+// ============================================================
+
+bind(
+    "offlinePairBtn",
+    "click",
+    confirmRecipient
+);
+
+bind("peerEndpoint", "input", () => {
+    state.selected = -1;
+
+    invalidateRecipient();
+
+    renderPeers();
+});
+
+bind(
+    "peerFingerprint",
+    "input",
+    invalidateRecipient
+);
+
+bind(
+    "pickReceiveDirectory",
+    "click",
+    chooseReceiveDirectory
+);
+
+bind(
+    "clearReceiveDirectory",
+    "click",
+    clearReceiveDirectory
+);
+
+bind(
+    "startReceiver",
+    "click",
+    startFileReceiver
+);
+
+bind(
+    "cancelReceiver",
+    "click",
+    cancelLiveTransfer
+);
+
+bind(
+    "receiveInterface",
+    "change",
+    updateControls
+);
+
+bind(
+    "receiverPeerFingerprint",
+    "input",
+    updateControls
+);
+
+bind("copyFingerprint", "click", () => {
+    copyText(
+        state.localDevice?.fingerprint,
+        "Device fingerprint"
+    );
+});
+
+bind("copySenderFingerprint", "click", () => {
+    copyText(
+        state.localDevice?.fingerprint,
+        "Device fingerprint"
+    );
+});
+
+bind("copyEndpoint", "click", () => {
+    if (
+        state.live?.running &&
+        state.live?.progress?.direction === "receive"
+    ) {
+        copyText(
+            state.live.listenerEndpoint,
+            "Receiver address"
+        );
+    }
+});
+
+// ============================================================
+// START TRANSFER BUTTON
+// ============================================================
+
+$("startBtn").onclick = () => {
+    if (state.mode === "offline") {
+        startFileSender();
+
+    } else {
+        startDemoTransfer();
+    }
+};
+
+// ============================================================
+// PAUSE AND RESUME
+// ============================================================
+
+$("pauseBtn").onclick = () => {
+    if (state.activityKind !== "demo") {
+        return;
+    }
+
+    const transfer = state.demo;
+
+    if (!transfer) return;
+
+    if (transfer.status === "running") {
+        transfer.status = "paused";
+
+    } else if (transfer.status === "paused") {
+        transfer.status = "running";
+
+        transfer.last = performance.now();
+    }
+
+    renderActivity();
+};
+
+// ============================================================
+// CANCEL TRANSFER BUTTON
+// ============================================================
+
+$("cancelBtn").onclick = () => {
+    if (state.activityKind === "live") {
+        cancelLiveTransfer();
+
+    } else if (state.demo) {
+        state.demo.status = "cancelled";
+
+        renderActivity();
+
+        toast("Demo transfer cancelled.");
+    }
+};
+
+// ============================================================
+// NAVIGATION EVENTS
+// ============================================================
+
 document.querySelectorAll(".nav").forEach(button => {
-    button.onclick = () => go(button.dataset.page);
+    button.onclick =
+        () => go(button.dataset.page);
 });
 
 $("receiveShortcut").onclick =
@@ -2110,16 +2914,13 @@ $("receiveShortcut").onclick =
 $("viewHistory").onclick =
     () => go("history");
 
-// ============================================================
-// RECEIVE MODE EVENTS
-// ============================================================
-
 document
     .querySelectorAll(".receive-mode")
     .forEach(button => {
-        button.onclick = () => {
-            setReceiveMode(button.dataset.receive);
-        };
+        button.onclick = () =>
+            setReceiveMode(
+                button.dataset.receive
+            );
     });
 
 // ============================================================
@@ -2127,16 +2928,23 @@ document
 // ============================================================
 
 $("newCode").onclick = () => {
+    if (networkLocked()) return;
+
     state.receiveCode =
-        "HT-" + Math.floor(
+        "HT-" +
+        Math.floor(
             1000 + Math.random() * 9000
         );
 
-    setText("receiveCode", state.receiveCode);
+    setText(
+        "receiveCode",
+        state.receiveCode
+    );
 
-    $("pairCode").value = state.receiveCode;
+    $("pairCode").value =
+        state.receiveCode;
 
-    state.paired = false;
+    state.onlinePaired = false;
 
     setText("pairBtn", "Pair");
 
@@ -2146,7 +2954,8 @@ $("newCode").onclick = () => {
 
     if (note) {
         note.textContent =
-            "Demo code: " + state.receiveCode;
+            "Demo code: " +
+            state.receiveCode;
     }
 
     toast("New demo code created.");
@@ -2164,16 +2973,18 @@ $("copyCode").onclick = () => {
 // ============================================================
 
 function showModal(visible) {
-    $("modal").hidden = !visible;
+    setHidden("modal", !visible);
 
     if (visible) {
         $("closeModal").focus();
+
     } else {
         $("help").focus();
     }
 }
 
-$("help").onclick = () => showModal(true);
+$("help").onclick =
+    () => showModal(true);
 
 $("closeModal").onclick =
     $("closeModal2").onclick =
@@ -2200,79 +3011,118 @@ document.addEventListener("keydown", event => {
 
 paintIcons();
 
-setMode("online");
+applySendMode("online", false);
 
-setReceiveMode("online");
+applyReceiveMode("online");
+
+renderDestination();
+
+renderActivity();
 
 go("overview");
 
 // ============================================================
-// NATIVE RUST EVENT LISTENER
+// INITIALIZE NATIVE BACKEND
 // ============================================================
 
-if (nativeBridge) {
-    (async () => {
-        try {
-            await nativeBridge.listen(message => {
-                try {
-                    if (message.error) {
-                        toast(
-                            "Could not select dropped files: " +
-                            message.error
-                        );
+async function initializeNative() {
+    if (!nativeBridge) return;
 
-                        return;
-                    }
+    try {
+        const info =
+            await nativeBridge.appInfo();
 
-                    if (message.selection) {
-                        if (
-                            !["overview", "send"]
-                                .includes(state.page)
-                        ) {
-                            go("send");
-                        }
+        state.nativeReady =
+            info.offlineTransferEngineReady === true;
 
-                        displayNativeSelection(
-                            message.selection
-                        );
-
-                        toast(
-                            "Native dropped file metadata selected."
-                        );
-                    }
-
-                } catch (error) {
-                    toast(
-                        "Invalid selection: " +
-                        String(error)
-                    );
-                }
-            });
-
-            const info =
-                await nativeBridge.appInfo();
-
-            document.querySelector(".demo-label").title =
-                info.name +
-                " " +
-                info.version +
-                " · Native discovery available; transfer engine not ready";
-
-            const selection =
-                await nativeBridge.getSelection();
-
-            if (selection) {
-                displayNativeSelection(selection);
-            }
-
-        } catch (error) {
-            toast(
-                "Native bridge initialization failed: " +
-                String(error)
+        document.querySelector(".demo-label").title =
+            info.name +
+            " " +
+            info.version +
+            (
+                state.nativeReady
+                    ? " · Offline transfer engine available"
+                    : " · Transfer engine unavailable"
             );
+
+    } catch (error) {
+        toast(
+            "Native engine initialization failed: " +
+            String(error)
+        );
+    }
+
+    try {
+        await nativeBridge.listen(message => {
+            try {
+                if (message.error) {
+                    toast(
+                        "Could not select dropped files: " +
+                        message.error
+                    );
+
+                    return;
+                }
+
+                if (message.selection) {
+                    // A running transfer owns an independent
+                    // snapshot of the original file selection.
+                    displayNativeSelection(
+                        message.selection
+                    );
+
+                    if (
+                        !networkLocked() &&
+                        !["overview", "send"].includes(
+                            state.page
+                        )
+                    ) {
+                        go("send");
+                    }
+
+                    toast("Native file selection updated.");
+                }
+
+            } catch (error) {
+                toast(
+                    "Invalid file selection: " +
+                    String(error)
+                );
+            }
+        });
+
+        const selection =
+            await nativeBridge.getSelection();
+
+        if (selection) {
+            displayNativeSelection(selection);
         }
 
-        await loadLocalDevice();
+    } catch (error) {
+        toast(
+            "Native file integration failed: " +
+            String(error)
+        );
+    }
 
-    })();
+    try {
+        state.destination =
+            await nativeBridge.getReceiveDirectory();
+
+    } catch (error) {
+        toast(
+            "Destination information unavailable."
+        );
+    }
+
+    renderDestination();
+
+    await loadLocalDevice();
+
+    // Begin continuous background progress monitoring.
+    schedulePoll(0);
+
+    updateControls();
 }
+
+initializeNative();

@@ -14,7 +14,8 @@ test('the approved UI has all three local assets', async () => {
     await access(join(root, 'frontend', name));
   }
   assert.match(html, /Transfer overview/);
-  assert.match(html, /No real data transmission/);
+  assert.match(html, /Offline streaming/);
+assert.match(html, /Online demo/i);
 });
 
 test('Tauri config points to the original frontend, and icon assets exist', async () => {
