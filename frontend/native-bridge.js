@@ -8,38 +8,47 @@
     const U64_MAX = (1n << 64n) - 1n;
 
     function parseBytes(value) {
+
         if (
             typeof value !== "string" ||
             !/^\d+$/.test(value)
         ) {
-            throw new Error("Invalid native byte count");
+            throw new Error(
+                "Invalid native byte count"
+            );
         }
 
         const bytes = BigInt(value);
 
         if (bytes > U64_MAX) {
-            throw new Error("Native byte count overflow");
+            throw new Error(
+                "Native byte count overflow"
+            );
         }
 
         return bytes;
     }
 
     // ========================================================
-    // FILE SELECTION METADATA
+    // NATIVE FILE SELECTION METADATA
     // ========================================================
 
     function summarizeSelection(selection) {
+
         if (
             !selection ||
             !Array.isArray(selection.files) ||
             selection.files.length === 0
         ) {
-            throw new Error("No native files selected");
+            throw new Error(
+                "No native files selected"
+            );
         }
 
         let sum = 0n;
 
         for (const file of selection.files) {
+
             if (
                 typeof file.name !== "string" ||
                 typeof file.displayPath !== "string"
@@ -49,7 +58,9 @@
                 );
             }
 
-            sum += parseBytes(file.sizeBytes);
+            sum += parseBytes(
+                file.sizeBytes
+            );
 
             if (sum > U64_MAX) {
                 throw new Error(
@@ -58,13 +69,19 @@
             }
         }
 
-        if (sum !== parseBytes(selection.totalBytes)) {
+        // Validate the exact total received from Rust.
+        if (
+            sum !== parseBytes(
+                selection.totalBytes
+            )
+        ) {
             throw new Error(
                 "Native metadata total mismatch"
             );
         }
 
         return {
+
             name:
                 selection.files.length === 1
                     ? selection.files[0].name
@@ -87,20 +104,28 @@
 
     function createBridge(tauri) {
 
-        // Browser preview fallback
+        // No native operations are available
+        // when running the browser-only preview.
         if (
             typeof tauri?.core?.invoke !== "function"
         ) {
             return null;
         }
 
-        // Execute a registered Rust command
+        // Execute registered Rust commands.
         const invoke = (command, args) => {
+
             if (args === undefined) {
-                return tauri.core.invoke(command);
+
+                return tauri.core.invoke(
+                    command
+                );
             }
 
-            return tauri.core.invoke(command, args);
+            return tauri.core.invoke(
+                command,
+                args
+            );
         };
 
         return {
@@ -113,7 +138,7 @@
                 invoke("app_info"),
 
             // ================================================
-            // NATIVE FILE SELECTION
+            // MODULE 02: NATIVE FILE SELECTION
             // ================================================
 
             pick: () =>
@@ -130,73 +155,162 @@
             // ================================================
 
             listen: (handler) =>
+
                 tauri.event.listen(
+
                     "native-file-selection",
-                    (event) => handler(event.payload)
+
+                    (event) => handler(
+                        event.payload
+                    )
                 ),
 
             // ================================================
-            // LOCAL DEVICE IDENTITY
+            // MODULE 04: LOCAL DEVICE IDENTITY
             // ================================================
 
             getLocalDevice: () =>
                 invoke("get_local_device"),
 
             // ================================================
-            // LOCAL NETWORK INTERFACES
+            // MODULE 04: NETWORK INTERFACES
             // ================================================
 
             getLocalInterfaces: () =>
                 invoke("get_local_interfaces"),
 
             // ================================================
-            // NEARBY DEVICE DISCOVERY
+            // MODULE 04: NEARBY DEVICE DISCOVERY
             // ================================================
 
             scanNearbyDevices: () =>
                 invoke("scan_nearby_devices"),
 
             // ================================================
-            // START OFFLINE RECEIVER
+            // MODULE 04: LEGACY OFFLINE PAIRING
             // ================================================
 
             startOfflineReceiver: (
                 bindAddress,
                 expectedPeerFingerprint
             ) =>
-                invoke("start_offline_receiver", {
-                    bindAddress,
-                    expectedPeerFingerprint
-                }),
 
-            // ================================================
-            // RECEIVER STATUS
-            // ================================================
+                invoke(
+                    "start_offline_receiver",
+                    {
+                        bindAddress,
+                        expectedPeerFingerprint
+                    }
+                ),
 
             getOfflineReceiverStatus: () =>
+
                 invoke(
                     "get_offline_receiver_status"
                 ),
 
-            // ================================================
-            // CANCEL OFFLINE RECEIVER
-            // ================================================
-
             cancelOfflineReceiver: () =>
-                invoke("cancel_offline_receiver"),
 
-            // ================================================
-            // SECURE OUTBOUND PAIRING
-            // ================================================
+                invoke(
+                    "cancel_offline_receiver"
+                ),
 
             pairOfflineDevice: (
                 endpoint,
                 expectedPeerFingerprint
             ) =>
-                invoke("pair_offline_device", {
-                    endpoint,
-                    expectedPeerFingerprint
-                })
+
+                invoke(
+                    "pair_offline_device",
+                    {
+                        endpoint,
+                        expectedPeerFingerprint
+                    }
+                ),
+
+            // ================================================
+            // MODULE 05: NATIVE DESTINATION SELECTION
+            // ================================================
+
+            // Opens the operating system's native
+            // destination-folder picker.
+
+            pickReceiveDirectory: () =>
+
+                invoke(
+                    "pick_receive_directory"
+                ),
+
+            // Retrieve the locally selected destination.
+            getReceiveDirectory: () =>
+
+                invoke(
+                    "get_receive_directory"
+                ),
+
+            // Clear the current destination selection.
+            clearReceiveDirectory: () =>
+
+                invoke(
+                    "clear_receive_directory"
+                ),
+
+            // ================================================
+            // MODULE 05: START ACTUAL FILE SENDER
+            // ================================================
+
+            startFileSender: (
+                endpoint,
+                expectedPeerFingerprint
+            ) =>
+
+                invoke(
+                    "start_file_sender",
+                    {
+                        endpoint,
+                        expectedPeerFingerprint
+                    }
+                ),
+
+            // ================================================
+            // MODULE 05: START ACTUAL FILE RECEIVER
+            // ================================================
+
+            startFileReceiver: (
+                bindAddress,
+                expectedPeerFingerprint
+            ) =>
+
+                invoke(
+                    "start_file_receiver",
+                    {
+                        bindAddress,
+                        expectedPeerFingerprint
+                    }
+                ),
+
+            // ================================================
+            // MODULE 05: LIVE TRANSFER STATUS
+            // ================================================
+
+            getTransferStatus: () =>
+
+                invoke(
+                    "get_transfer_status"
+                ),
+
+            // ================================================
+            // MODULE 05: CANCEL ACTIVE TRANSFER
+            // ================================================
+
+            cancelTransfer: (jobId) =>
+
+                invoke(
+                    "cancel_transfer",
+                    {
+                        jobId
+                    }
+                )
         };
     }
 
@@ -205,7 +319,9 @@
     // ========================================================
 
     const api = {
+
         createBridge,
+
         summarizeSelection
     };
 
@@ -217,8 +333,11 @@
         typeof module === "object" &&
         module.exports
     ) {
+
         module.exports = api;
+
     } else {
+
         root.HyperTransferNative = api;
     }
 
